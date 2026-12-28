@@ -29,6 +29,25 @@ function envFloat(key: string, fallback: number): number {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
+const DEPRECATED_GEMINI_MODELS = new Set([
+  'gemini-1.5-flash',
+  'gemini-1.5-flash-latest',
+  'gemini-1.5-pro',
+  'gemini-1.5-pro-latest',
+  'gemini-pro',
+  'gemini-2.0-flash',
+  'gemini-2.0-pro',
+  'gemini-2.0-flash-thinking',
+]);
+
+function resolveGeminiModel(): string {
+  const raw = cleanEnv('GEMINI_MODEL').replace(/^models\//i, '').trim();
+  if (!raw || DEPRECATED_GEMINI_MODELS.has(raw.toLowerCase())) {
+    return 'gemini-helium';
+  }
+  return raw;
+}
+
 export const config = {
   appName: cleanEnv('APP_NAME') || 'Hinglish AI Learning Assistant',
   appVersion: cleanEnv('APP_VERSION') || '1.0.0',
@@ -39,7 +58,7 @@ export const config = {
 
   modelProvider: (cleanEnv('MODEL_PROVIDER') || 'gemini').toLowerCase(),
   geminiApiKey: cleanEnv('GEMINI_API_KEY'),
-  geminiModel: cleanEnv('GEMINI_MODEL') || 'gemini-2.5-flash',
+  geminiModel: resolveGeminiModel(),
   geminiApiBase: (
     cleanEnv('GEMINI_API_BASE') || 'https://generativelanguage.googleapis.com/v1beta'
   ).replace(/\/+$/, ''),

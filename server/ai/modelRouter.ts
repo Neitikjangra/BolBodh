@@ -5,10 +5,40 @@ import { AppError } from '../security.ts';
 import { generateSeedAnswer, type ProviderResponse } from './seedAnswers.ts';
 
 const DEFAULT_PRICING: Record<string, { input: number; output: number }> = {
+  'gemini-helium': { input: 0.00015, output: 0.0006 },
+  'gemini-3.5-flash-lite': { input: 0.0001, output: 0.0004 },
   'gemini-2.5-flash': { input: 0.00015, output: 0.0006 },
-  'gemini-2.0-flash': { input: 0.0001, output: 0.0004 },
   default: { input: 0.0005, output: 0.0015 },
 };
+
+const GEMINI_FALLBACK_MODELS = [
+  'gemini-helium',
+  'gemini-3.5-flash-lite',
+  'gemini-2.5-flash',
+];
+
+function extractProviderError(rawText: string, apiKey?: string): string {
+  let detail = '';
+  try {
+    const parsed = JSON.parse(rawText) as { error?: { message?: string } | string; message?: string };
+    if (typeof parsed.error === 'string') {
+      detail = parsed.error;
+    } else if (parsed.error?.message) {
+      detail = parsed.error.message;
+    } else if (parsed.message) {
+      detail = parsed.message;
+    }
+  } catch {
+    const trimmed = rawText.trim();
+    if (trimmed && !trimmed.startsWith('<')) {
+      detail = trimmed;
+    }
+  }
+  if (apiKey) {
+    detail = detail.split(apiKey).join('[redacted]');
+  }
+  return detail.replace(/\s+/g, ' ').trim().slice(0, 180);
+}
 
 function estimateCost(
   model: string,
@@ -47,18 +77,12 @@ export function liveProviderStatus(): {
   };
 }
 
-async function callGemini(
+async function callGeminiOnce(
+  model: string,
   systemPrompt: string,
   userPrompt: string,
-): Promise<ProviderResponse> {
-  if (!config.geminiApiKey) {
-    throw new AppError(
-      503,
-      'Gemini provider is not configured. Set GEMINI_API_KEY.',
-    );
-  }
-
-  const url = `${config.geminiApiBase}/models/${encodeURIComponent(config.geminiModel)}:generateContent?key=${encodeURIComponent(config.geminiApiKey)}`;
+): Promise<{ res: Response; latencyMs: number }> {
+  const url = `${config.geminiApiBase}/models/${encodeURIComponent(model)}:generateContent`;
   const controller = new AbortController();
   const timeout = setTimeout(
     () => controller.abort(),
@@ -66,11 +90,13 @@ async function callGemini(
   );
 
   const started = performance.now();
-  let res: Response;
   try {
-    res = await fetch(url, {
+    const res = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': config.geminiApiKey,
+      },
       signal: controller.signal,
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemPrompt }] },
@@ -81,6 +107,8 @@ async function callGemini(
         },
       }),
     });
+    const latencyMs = Math.max(0, Math.round(performance.now() - started));
+    return { res, latencyMs };
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') {
       throw new AppError(
@@ -95,8 +123,47 @@ async function callGemini(
   } finally {
     clearTimeout(timeout);
   }
+}
 
-  const latencyMs = Math.max(0, Math.round(performance.now() - started));
+async function callGemini(
+  systemPrompt: string,
+  userPrompt: string,
+): Promise<ProviderResponse> {
+  if (!config.geminiApiKey) {
+    throw new AppError(
+      503,
+      'Gemini provider is not configured. Set GEMINI_API_KEY.',
+    );
+  }
+
+  const candidates = Array.from(
+    new Set([config.geminiModel, ...GEMINI_FALLBACK_MODELS]),
+  );
+
+  let chosenModel = candidates[0];
+  let res: Response | null = null;
+  let latencyMs = 0;
+  let lastErrorBody = '';
+
+  for (const model of candidates) {
+    chosenModel = model;
+    const attempt = await callGeminiOnce(model, systemPrompt, userPrompt);
+    res = attempt.res;
+    latencyMs = attempt.latencyMs;
+
+    if (res.status !== 404) {
+      break;
+    }
+    try {
+      lastErrorBody = await res.text();
+    } catch {
+      lastErrorBody = '';
+    }
+  }
+
+  if (!res) {
+    throw new AppError(502, 'Could not reach the AI provider. Please retry shortly.');
+  }
 
   if (res.status === 429) {
     throw new AppError(
@@ -105,9 +172,15 @@ async function callGemini(
     );
   }
   if (!res.ok) {
+    const rawBody =
+      res.status === 404 && lastErrorBody
+        ? lastErrorBody
+        : await res.text().catch(() => '');
+    const detail = extractProviderError(rawBody, config.geminiApiKey);
+    const suffix = detail ? ` (${detail})` : '';
     throw new AppError(
       502,
-      `The AI provider returned an error (HTTP ${res.status}).`,
+      `The AI provider returned an error for model "${chosenModel}" (HTTP ${res.status})${suffix}. Check GEMINI_MODEL and GEMINI_API_BASE in your environment settings.`,
     );
   }
 
@@ -145,12 +218,12 @@ async function callGemini(
   return {
     text,
     provider: 'gemini',
-    modelName: config.geminiModel,
+    modelName: chosenModel,
     latencyMs,
     inputTokens,
     outputTokens,
     totalTokens,
-    estimatedCost: estimateCost(config.geminiModel, inputTokens, outputTokens),
+    estimatedCost: estimateCost(chosenModel, inputTokens, outputTokens),
     finishReason: candidate?.finishReason ?? null,
   };
 }
@@ -214,9 +287,12 @@ async function callOpenAiCompatible(
 
   const latencyMs = Math.max(0, Math.round(performance.now() - started));
   if (!res.ok) {
+    const rawBody = await res.text().catch(() => '');
+    const detail = extractProviderError(rawBody, config.openaiCompatibleApiKey);
+    const suffix = detail ? ` (${detail})` : '';
     throw new AppError(
       502,
-      `The AI provider returned an error (HTTP ${res.status}).`,
+      `The AI provider returned an error for model "${config.openaiCompatibleModel}" (HTTP ${res.status})${suffix}.`,
     );
   }
 
