@@ -50,7 +50,7 @@ export function SavedDoubtsView({
   }
 
   return (
-    <div className="hat-fade">
+    <div className="bb-stagger">
       <section className="hat-hero">
         <h1>Saved Doubts</h1>
         <p>Revision ke liye important answers yahan bookmark karo.</p>
@@ -95,7 +95,9 @@ export function SavedDoubtsView({
                 <div className="hat-row-between" style={{ marginBottom: '0.5rem' }}>
                   <div className="hat-badges" style={{ marginBottom: 0 }}>
                     <span className={`hat-badge ${modeClass}`}>{modeLabel}</span>
+                    <span className="bb-meta-sep" aria-hidden="true">·</span>
                     <span className="hat-badge neutral">{item.subject || '—'}</span>
+                    <span className="bb-meta-sep" aria-hidden="true">·</span>
                     <span className="hat-badge neutral">{item.student_level || '—'}</span>
                   </div>
                   <button

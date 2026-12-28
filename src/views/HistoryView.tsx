@@ -54,7 +54,7 @@ export function HistoryView({
   }
 
   return (
-    <div className="hat-fade">
+    <div className="bb-stagger">
       <section className="hat-hero">
         <h1>History</h1>
         <p>Apni saari conversations dekho, kholo ya delete karo.</p>

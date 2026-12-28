@@ -124,7 +124,7 @@ export function ChatView({
   }
 
   return (
-    <div className="hat-fade">
+    <div className="bb-stagger">
       <section className="hat-hero">
         <h1>AI Chat</h1>
         <p>Poocho apne style mein — Hinglish, English, ya mix.</p>
@@ -186,18 +186,27 @@ export function ChatView({
         const hasSections = SECTION_ORDER.some(([k]) => Boolean(sections[k]));
 
         return (
-          <div key={`a_${payload.answer_message_id || idx}`} style={{ marginBottom: '1rem' }}>
-            <div className="hat-answer hat-fade">
+          <div key={`a_${payload.answer_message_id || idx}`} style={{ marginBottom: '1.15rem' }}>
+            <div className="hat-answer">
               <div className="hat-badges">
                 <span className={`hat-badge ${badge.className}`}>{badge.label}</span>
                 {payload.subject && (
-                  <span className="hat-badge neutral">{payload.subject}</span>
+                  <>
+                    <span className="bb-meta-sep" aria-hidden="true">·</span>
+                    <span className="hat-badge neutral">{payload.subject}</span>
+                  </>
                 )}
                 {payload.level && (
-                  <span className="hat-badge neutral">{payload.level}</span>
+                  <>
+                    <span className="bb-meta-sep" aria-hidden="true">·</span>
+                    <span className="hat-badge neutral">{payload.level}</span>
+                  </>
                 )}
                 {typeof payload.latency_ms === 'number' && (
-                  <span className="hat-badge neutral">{payload.latency_ms} ms</span>
+                  <>
+                    <span className="bb-meta-sep" aria-hidden="true">·</span>
+                    <span className="hat-badge neutral bb-tabular">{payload.latency_ms} ms</span>
+                  </>
                 )}
               </div>
 
@@ -281,7 +290,16 @@ export function ChatView({
         );
       })}
 
-      {loading && <div className="hat-note">Soch raha hoon...</div>}
+      {loading && (
+        <div className="bb-thinking" role="status" aria-live="polite">
+          <div className="bb-dots" aria-hidden="true">
+            <span />
+            <span />
+            <span />
+          </div>
+          <span>Soch raha hoon… structuring your 4-section explanation</span>
+        </div>
+      )}
       {error && <div className="hat-warn">{error}</div>}
 
       <form className="hat-chat-form" onSubmit={handleSubmit}>

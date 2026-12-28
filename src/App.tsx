@@ -9,6 +9,7 @@ import {
   Settings,
 } from 'lucide-react';
 import { api, newUserId } from './api.ts';
+import { BrandLogo } from './components/BrandLogo.tsx';
 import {
   STUDENT_LEVELS,
   SUBJECTS,
@@ -161,15 +162,28 @@ export default function App() {
   const llm = health?.llm_provider;
 
   return (
-    <div className="hat-shell">
-      <aside className="hat-sidebar">
-        <div className="hat-logo-frame">
-          <img
-            src="/bolbodh_spoken.png"
-            alt="BolBodh — Samjho apni bhasha mein"
-          />
-        </div>
-        <p className="hat-caption">Samjho apni bhasha mein.</p>
+    <>
+      <div className="bb-ambient" aria-hidden="true">
+        <div className="bb-ambient-orb is-teal" />
+        <div className="bb-ambient-orb is-brass" />
+      </div>
+
+      <div className="hat-shell">
+        <aside className="hat-sidebar">
+          <button
+            type="button"
+            className="bb-brand-lockup"
+            onClick={() => setPage('dashboard')}
+            aria-label="BolBodh — Go to Dashboard"
+          >
+            <span className="bb-brand-emblem" aria-hidden="true">
+              <BrandLogo variant="emblem" />
+            </span>
+            <span className="bb-brand-text">
+              <span className="bb-brand-wordmark">BolBodh</span>
+              <span className="bb-brand-tagline">Samjho apni bhasha mein.</span>
+            </span>
+          </button>
 
         {NAV_GROUPS.map((group) => (
           <div key={group.label}>
@@ -281,10 +295,15 @@ export default function App() {
 
       <div className="hat-main-wrap">
         <nav className="hat-mobile-nav" aria-label="Primary navigation">
-          <div className="hat-mobile-brand">
-            <img src="/bolbodh_spoken.png" alt="" />
+          <button
+            type="button"
+            className="hat-mobile-brand"
+            onClick={() => setPage('dashboard')}
+            aria-label="BolBodh — Go to Dashboard"
+          >
+            <BrandLogo variant="mobile" />
             <strong>BolBodh</strong>
-          </div>
+          </button>
           <div className="hat-mobile-grid">
             {FLAT_NAV.map((item) => {
               const Icon = item.icon;
@@ -303,6 +322,7 @@ export default function App() {
         </nav>
 
         <main className="hat-main">
+          <div key={page}>
           {page === 'dashboard' && (
             <DashboardView
               userId={userId}
@@ -359,10 +379,12 @@ export default function App() {
               onResetSession={handleResetSession}
             />
           )}
+          </div>
         </main>
       </div>
 
       {toast && <div className="hat-toast">{toast}</div>}
-    </div>
+      </div>
+    </>
   );
 }

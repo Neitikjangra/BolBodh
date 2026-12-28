@@ -25,7 +25,7 @@ export function SettingsView({
   const missing = health?.missing_credentials ?? [];
 
   return (
-    <div className="hat-fade">
+    <div className="bb-stagger">
       <section className="hat-hero">
         <h1>Settings</h1>
         <p>Session, connection aur system status — sab transparent.</p>

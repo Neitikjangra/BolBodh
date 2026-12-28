@@ -459,9 +459,16 @@ async function startServer() {
   });
 
   const isProd = process.env.NODE_ENV === 'production';
+  let vite: Awaited<ReturnType<typeof createViteServer>> | null = null;
   if (!isProd) {
-    const vite = await createViteServer({
-      server: { middlewareMode: true, host: '0.0.0.0', allowedHosts: true },
+    vite = await createViteServer({
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: false,
+        host: '0.0.0.0',
+        allowedHosts: true,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -473,11 +480,24 @@ async function startServer() {
     });
   }
 
-  app.listen(config.port, '0.0.0.0', () => {
+  const httpServer = app.listen(config.port, '0.0.0.0', () => {
     console.log(
-      `BolBodh server running on http://0.0.0.0:${config.port} (${isProd ? 'production' : 'development'})`,
+      `BolBodh server running on http://0.0.0.0:${config.port} (http://localhost:${config.port}) [${isProd ? 'production' : 'development'}]`,
     );
   });
+
+  const shutdown = () => {
+    httpServer.close(() => {
+      if (vite) {
+        void vite.close().finally(() => process.exit(0));
+      } else {
+        process.exit(0);
+      }
+    });
+    setTimeout(() => process.exit(0), 3000).unref();
+  };
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
 }
 
 startServer().catch((err) => {

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api.ts';
+import { AnimatedNumber } from '../components/AnimatedNumber.tsx';
 import type { EvaluationSummaryResponse, MetricsResponse } from '../types.ts';
 
 interface EvaluationViewProps {
@@ -44,12 +45,15 @@ export function EvaluationView({ userId, refreshToken }: EvaluationViewProps) {
     };
   }, [userId, refreshToken]);
 
-  const satisfaction = metrics?.satisfaction_rate;
+  const satisfactionPct =
+    typeof metrics?.satisfaction_rate === 'number'
+      ? Math.round(metrics.satisfaction_rate * 100)
+      : null;
   const p95 = metrics?.latency_ms?.p95;
   const modeCounts = metrics?.model_mode_counts ?? {};
 
   return (
-    <div className="hat-fade">
+    <div className="bb-stagger">
       <section className="hat-hero">
         <h1>Evaluation</h1>
         <p>
@@ -59,33 +63,37 @@ export function EvaluationView({ userId, refreshToken }: EvaluationViewProps) {
       </section>
 
       <div className="hat-panel">
-        <h4>Live usage metrics</h4>
+        <h2 className="bb-section-heading" style={{ fontSize: '1.08rem' }}>
+          Live usage metrics
+        </h2>
         {metricsError ? (
           <div className="hat-note">Live metrics unavailable: {metricsError}</div>
         ) : (
           <>
             <div className="hat-metrics-grid">
               <div className="hat-card hat-stat">
-                <div className="hat-stat-value">{metrics?.total_questions ?? 0}</div>
                 <div className="hat-stat-label">Doubts asked</div>
+                <div className="hat-stat-value">
+                  <AnimatedNumber value={metrics?.total_questions ?? 0} />
+                </div>
               </div>
               <div className="hat-card hat-stat">
-                <div className="hat-stat-value">{metrics?.total_answers ?? 0}</div>
                 <div className="hat-stat-label">Answers generated</div>
+                <div className="hat-stat-value">
+                  <AnimatedNumber value={metrics?.total_answers ?? 0} />
+                </div>
               </div>
               <div className="hat-card hat-stat">
-                <div className="hat-stat-value">
-                  {typeof satisfaction === 'number'
-                    ? `${Math.round(satisfaction * 100)}%`
-                    : '—'}
-                </div>
                 <div className="hat-stat-label">Satisfaction</div>
+                <div className="hat-stat-value">
+                  <AnimatedNumber value={satisfactionPct} suffix="%" fallback="—" />
+                </div>
               </div>
               <div className="hat-card hat-stat">
-                <div className="hat-stat-value">
-                  {typeof p95 === 'number' ? `${p95.toFixed(0)} ms` : '—'}
-                </div>
                 <div className="hat-stat-label">p95 latency</div>
+                <div className="hat-stat-value">
+                  <AnimatedNumber value={p95} suffix=" ms" fallback="—" />
+                </div>
               </div>
             </div>
             <p className="hat-caption">
