@@ -65,7 +65,7 @@ async function request<T>(
         // fall through to generic message
       }
     } else if (response.status === 404) {
-      message = `Endpoint /api/v1${path} returned 404. Refresh the page or republish if you are viewing an older shared build.`;
+      message = `Endpoint /api/v1${path} returned 404. If you are on a published or static preview URL, republish the full-stack app so the Node backend server starts alongside the UI.`;
     } else {
       try {
         const text = (await response.text()).trim();

@@ -90,6 +90,8 @@ export function ChatView({
           'Previous session expired after a server restart. We started a fresh thread — click Send to ask again.',
         );
       } else {
+        onThreadChange(thread);
+        setInput(message);
         setError(err instanceof Error ? err.message : 'Something went wrong.');
       }
     } finally {
