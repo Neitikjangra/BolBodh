@@ -1,0 +1,54 @@
+# --- Python --------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# --- Virtual environments ------------------------------------------------
+.venv/
+venv/
+env/
+ENV/
+
+# --- Secrets / local config ---------------------------------------------
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+
+# --- Streamlit -----------------------------------------------------------
+.streamlit/secrets.toml
+
+# --- Database ------------------------------------------------------------
+*.db
+*.sqlite3
+*.sqlite
+
+# --- Testing / coverage --------------------------------------------------
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# --- Linting / typing ----------------------------------------------------
+.ruff_cache/
+.mypy_cache/
+
+# --- Evaluation artefacts (generated) -----------------------------------
+evaluation/results/*.json
+evaluation/results/*.csv
+!evaluation/results/.gitkeep
+
+# --- OS / IDE ------------------------------------------------------------
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp

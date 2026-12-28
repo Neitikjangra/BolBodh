@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hinglish-ai-learning-assistant/dataset/record.schema.json",
+  "title": "Hinglish AI Learning Assistant - dataset record",
+  "description": "Schema for a single supervised training/validation/test record. The held-out evaluation set uses a lighter variant (id/question/subject/level/language/expected_terms) with no answers.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["question", "subject", "level", "language"],
+  "properties": {
+    "id": {
+      "type": "string",
+      "description": "Stable identifier for the record (optional in the training set)."
+    },
+    "question": {
+      "type": "string",
+      "minLength": 3,
+      "description": "The student's study doubt, typically in Hinglish or an English/Hinglish mix."
+    },
+    "subject": {
+      "type": "string",
+      "description": "One of the supported subjects.",
+      "enum": [
+        "Machine Learning",
+        "Deep Learning",
+        "Statistics",
+        "Python for Data Science",
+        "SQL",
+        "Artificial Intelligence",
+        "Data Science",
+        "Other"
+      ]
+    },
+    "level": {
+      "type": "string",
+      "description": "The student's knowledge level.",
+      "enum": ["Beginner", "Intermediate", "Exam Revision"]
+    },
+    "language": {
+      "type": "string",
+      "description": "Detected/curated language of the question.",
+      "enum": ["English", "Hindi", "Hinglish", "Mixed"]
+    },
+    "answer": {
+      "type": "object",
+      "description": "The four mandatory answer sections. Only present for supervised records.",
+      "additionalProperties": false,
+      "required": ["explanation", "example", "common_mistake", "practice_question"],
+      "properties": {
+        "explanation": {
+          "type": "string",
+          "description": "Simple Hinglish Explanation."
+        },
+        "example": {
+          "type": "string",
+          "description": "One Practical Example."
+        },
+        "common_mistake": {
+          "type": "string",
+          "description": "One Common Mistake."
+        },
+        "practice_question": {
+          "type": "string",
+          "description": "One Practice Question."
+        }
+      }
+    },
+    "terms": {
+      "type": "array",
+      "description": "Technical terms that must be preserved in English.",
+      "items": {"type": "string", "minLength": 1},
+      "uniqueItems": true,
+      "default": []
+    },
+    "source": {
+      "type": "string",
+      "description": "Where the record came from (provenance), e.g. 'authored', 'public-syllabus'."
+    },
+    "provenance": {
+      "type": "string",
+      "description": "Optional free-form provenance note (collection method, reviewer)."
+    },
+    "license": {
+      "type": "string",
+      "description": "License / consent note for the record (e.g. 'CC-BY-4.0', 'internal-authored')."
+    }
+  }
+}
