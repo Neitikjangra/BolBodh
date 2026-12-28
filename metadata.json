@@ -1,0 +1,8 @@
+{
+  "name": "BolBodh — Samjho apni bhasha mein",
+  "description": "A Hinglish AI learning assistant for Indian college students with structured 4-section explanations, conversation history, saved doubts, and evaluation dashboards.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
