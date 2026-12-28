@@ -17,6 +17,8 @@ export const STUDENT_LEVELS = [
 
 export type PageId =
   | 'dashboard'
+  | 'dna'
+  | 'autopsy'
   | 'chat'
   | 'history'
   | 'saved'
@@ -41,7 +43,15 @@ export interface ChatResponse {
   provider?: string;
   latency_ms?: number;
   language_detected?: string;
+  language_confidence?: number;
+  language_ambiguous?: boolean;
   subject: string;
+  subject_detected?: string;
+  subject_confidence?: number;
+  secondary_subjects?: string[];
+  is_multi_subject?: boolean;
+  needs_clarification?: boolean;
+  clarification_question?: string | null;
   level: string;
   format_ok?: boolean;
   warnings?: string[];
@@ -121,8 +131,29 @@ export interface MetricsResponse {
   updated_at: string;
 }
 
+export interface ExecutedEvalCase {
+  id: string;
+  question: string;
+  category: string;
+  expected_language: string;
+  baseline_language: string;
+  predicted_language: string;
+  language_confidence: number;
+  language_ok: boolean;
+  expected_subject: string;
+  baseline_subject: string;
+  predicted_subject: string;
+  subject_confidence: number;
+  secondary_subjects: string[];
+  subject_ok: boolean;
+  format_ok: boolean;
+  term_preservation: number;
+  latency_ms: number;
+}
+
 export interface EvaluationSummaryResponse {
   dataset_version: string | null;
+  run_mode: string | null;
   evaluated_answers: number;
   metrics: Array<{
     name: string;
@@ -131,27 +162,36 @@ export interface EvaluationSummaryResponse {
     n: number | null;
     status: string;
   }>;
+  comparison: {
+    language_baseline_pct: number;
+    language_upgraded_pct: number;
+    subject_baseline_pct: number;
+    subject_upgraded_pct: number;
+    subject_top2_pct: number;
+    multi_subject_recall_pct: number;
+  } | null;
   by_subject: Array<{
     label: string;
-    correctness: number | null;
-    naturalness: number | null;
+    format_rate: number;
+    term_accuracy: number;
     n: number;
   }>;
   by_level: Array<{
     label: string;
-    correctness: number | null;
-    naturalness: number | null;
+    format_rate: number;
+    term_accuracy: number;
     n: number;
   }>;
   ablation: Array<{
     configuration: string;
-    correctness: number | null;
-    naturalness: number | null;
+    language_acc: number | null;
+    subject_acc: number | null;
     format_adherence: number | null;
+    term_accuracy: number | null;
     latency_ms: number | null;
-    cost: number | null;
     status: string;
   }>;
+  cases: ExecutedEvalCase[];
   last_evaluation_date: string | null;
   notes: string[];
 }
@@ -174,4 +214,126 @@ export interface HealthResponse {
   finetuned_available: boolean;
   missing_credentials: string[];
   timestamp: string;
+}
+
+export type ConceptStatus =
+  | 'mastered'
+  | 'learning'
+  | 'misunderstood'
+  | 'prerequisite_missing'
+  | 'unexplored';
+
+export interface ConceptNode {
+  id: string;
+  label: string;
+  subject: string;
+  tier: number;
+  x: number;
+  y: number;
+  summary: string;
+  status: ConceptStatus;
+  confidence: number;
+  attempts: number;
+  thumbs_up: number;
+  thumbs_down: number;
+  followups: number;
+  saved_count: number;
+  repeated_mistakes: Array<{
+    note: string;
+    count: number;
+    last_seen: string;
+  }>;
+  prerequisites: string[];
+  dependents: string[];
+  missing_prerequisites: string[];
+  last_activity: string | null;
+  source: 'chat' | 'manual' | 'sample' | 'inferred' | 'none';
+}
+
+export interface GraphEdge {
+  from: string;
+  to: string;
+  relation: 'prerequisite' | 'builds_on';
+  is_gap_path: boolean;
+}
+
+export interface BridgeInsight {
+  id: string;
+  mastered_concept_id: string | null;
+  mastered_concept_label: string | null;
+  struggling_concept_id: string;
+  struggling_concept_label: string;
+  missing_prerequisite_id: string;
+  missing_prerequisite_label: string;
+  subject: string;
+  headline: string;
+  detail: string;
+  suggested_prompt: string;
+}
+
+export interface LearningDnaResponse {
+  has_activity: boolean;
+  is_sample: boolean;
+  summary: {
+    concepts_tracked: number;
+    concepts_mastered: number;
+    concepts_misunderstood: number;
+    concepts_learning: number;
+    missing_prerequisites: number;
+    repeated_mistakes_total: number;
+    average_confidence: number | null;
+  };
+  insights: BridgeInsight[];
+  concepts: ConceptNode[];
+  edges: GraphEdge[];
+  subjects: string[];
+  updated_at: string;
+}
+
+export interface AutopsyCaseSummary {
+  id: string;
+  subject: string;
+  concept_id: string;
+  concept_label: string;
+  title: string;
+  question: string;
+  sample_wrong_answer: string;
+}
+
+export interface AutopsySession {
+  id: string;
+  case_id: string;
+  subject: string;
+  concept_id: string;
+  concept_label: string;
+  question: string;
+  student_answer: string;
+  stage: 'diagnosed_misconception' | 'gap_found' | 'resolved' | 'needs_review';
+  misconception_headline: string;
+  misconception_explanation: string;
+  diagnostic_question: string;
+  diagnostic_options: Array<{ id: string; label: string }>;
+  selected_diagnostic_id: string | null;
+  gap_result: {
+    knowledge_gap_title: string;
+    knowledge_gap_detail: string;
+    missing_prerequisite_id: string;
+    missing_prerequisite_label: string;
+    wrong_mental_model: string;
+    right_intuition: string;
+    micro_lesson: string;
+    mini_example: string;
+  } | null;
+  retest_question: string | null;
+  retest_options: Array<{ id: string; label: string }> | null;
+  selected_retest_id: string | null;
+  retest_outcome: {
+    is_correct: boolean;
+    explanation: string;
+    correct_option_label: string;
+    dna_updated: boolean;
+    dna_action: string;
+  } | null;
+  created_at: string;
+  updated_at: string;
 }

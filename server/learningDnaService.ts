@@ -1,0 +1,778 @@
+import {
+  getMessagesForConversation,
+  listRawConversationsForUser,
+  listRawFeedbackMap,
+  listRawSavedForUser,
+} from './store.ts';
+
+export type ConceptStatus =
+  | 'mastered'
+  | 'learning'
+  | 'misunderstood'
+  | 'prerequisite_missing'
+  | 'unexplored';
+
+export interface ConceptDefinition {
+  id: string;
+  label: string;
+  subject: string;
+  tier: number; // 0 = foundation, 1 = core, 2 = applied, 3 = advanced
+  x: number; // SVG logical coordinate (0..920)
+  y: number; // SVG logical coordinate (0..460)
+  keywords: string[];
+  summary: string;
+  commonMistakeHint: string;
+  prerequisites: string[];
+}
+
+export interface ConceptNodeState {
+  id: string;
+  label: string;
+  subject: string;
+  tier: number;
+  x: number;
+  y: number;
+  summary: string;
+  status: ConceptStatus;
+  confidence: number; // 0..100
+  attempts: number;
+  thumbs_up: number;
+  thumbs_down: number;
+  followups: number;
+  saved_count: number;
+  repeated_mistakes: Array<{
+    note: string;
+    count: number;
+    last_seen: string;
+  }>;
+  prerequisites: string[];
+  dependents: string[];
+  missing_prerequisites: string[];
+  last_activity: string | null;
+  source: 'chat' | 'manual' | 'sample' | 'inferred' | 'none';
+}
+
+export interface GraphEdge {
+  from: string;
+  to: string;
+  relation: 'prerequisite' | 'builds_on';
+  is_gap_path: boolean;
+}
+
+export interface BridgeInsight {
+  id: string;
+  mastered_concept_id: string | null;
+  mastered_concept_label: string | null;
+  struggling_concept_id: string;
+  struggling_concept_label: string;
+  missing_prerequisite_id: string;
+  missing_prerequisite_label: string;
+  subject: string;
+  headline: string;
+  detail: string;
+  suggested_prompt: string;
+}
+
+export interface LearningDnaResponse {
+  has_activity: boolean;
+  is_sample: boolean;
+  summary: {
+    concepts_tracked: number;
+    concepts_mastered: number;
+    concepts_misunderstood: number;
+    concepts_learning: number;
+    missing_prerequisites: number;
+    repeated_mistakes_total: number;
+    average_confidence: number | null;
+  };
+  insights: BridgeInsight[];
+  concepts: ConceptNodeState[];
+  edges: GraphEdge[];
+  subjects: string[];
+  updated_at: string;
+}
+
+export interface ManualConceptOverride {
+  confidence?: number;
+  status?: 'mastered' | 'learning' | 'misunderstood' | 'unexplored';
+  mistakes: Array<{ note: string; count: number; lastSeen: string }>;
+  updatedAt: string;
+  isSample?: boolean;
+}
+
+const ONTOLOGY: ConceptDefinition[] = [
+  // Tier 0: Foundations
+  {
+    id: 'linear_algebra',
+    label: 'Linear Algebra',
+    subject: 'Statistics',
+    tier: 0,
+    x: 110,
+    y: 85,
+    keywords: ['matrix', 'matrices', 'vector', 'dot product', 'eigen', 'transpose', 'linear algebra'],
+    summary: 'Vectors, matrices, aur dot products — har ML formula ki backbone.',
+    commonMistakeHint: 'Matrix multiplication shape mismatch: (m×n) · (n×p) only works when inner dims match.',
+    prerequisites: [],
+  },
+  {
+    id: 'derivatives',
+    label: 'Derivatives & Chain Rule',
+    subject: 'Statistics',
+    tier: 0,
+    x: 110,
+    y: 205,
+    keywords: ['derivative', 'partial derivative', 'chain rule', 'slope', 'gradient math', 'calculus', 'differentiation'],
+    summary: 'Slope aur rate of change samajhna — bina iske optimization blind ho jata hai.',
+    commonMistakeHint: 'Partial derivative nikalte waqt doosre variables ko constant na maan-na.',
+    prerequisites: [],
+  },
+  {
+    id: 'probability',
+    label: 'Probability Basics',
+    subject: 'Statistics',
+    tier: 0,
+    x: 110,
+    y: 325,
+    keywords: ['probability', 'distribution', 'normal distribution', 'random variable', 'mean', 'variance', 'std', 'gaussian'],
+    summary: 'Uncertainty aur distributions ko measure karne ka mathematical tareeka.',
+    commonMistakeHint: 'Independent aur mutually exclusive events ko ek hi cheez samajh lena.',
+    prerequisites: [],
+  },
+  {
+    id: 'python_pandas',
+    label: 'Python & Pandas',
+    subject: 'Python for Data Science',
+    tier: 0,
+    x: 110,
+    y: 425,
+    keywords: ['pandas', 'dataframe', 'numpy', 'loc', 'iloc', 'groupby', 'python', 'missing value', 'null'],
+    summary: 'Dataframes, cleaning, aur vectorized operations jo har model se pehle chahiye.',
+    commonMistakeHint: 'Chained indexing (df[a][b] = x) se SettingWithCopy warning aur silent bugs.',
+    prerequisites: [],
+  },
+
+  // Tier 1: Core Mechanisms
+  {
+    id: 'cost_function',
+    label: 'Cost Functions',
+    subject: 'Machine Learning',
+    tier: 1,
+    x: 330,
+    y: 85,
+    keywords: ['cost function', 'loss function', 'mse', 'rmse', 'mae', 'cross entropy', 'log loss', 'error'],
+    summary: 'Model kitna galat predict kar raha hai, isko ek single number mein naapna.',
+    commonMistakeHint: 'Classification task mein MSE use kar lena instead of Cross-Entropy loss.',
+    prerequisites: ['linear_algebra'],
+  },
+  {
+    id: 'gradient_descent',
+    label: 'Gradient Descent',
+    subject: 'Machine Learning',
+    tier: 1,
+    x: 330,
+    y: 205,
+    keywords: ['gradient descent', 'learning rate', 'sgd', 'adam', 'optimizer', 'step size', 'local minima', 'converge'],
+    summary: 'Slope ke opposite direction mein chhote steps lekar loss minimize karna.',
+    commonMistakeHint: 'Learning rate zyada bada rakhne se loss explode/overshoot kar jata hai.',
+    prerequisites: ['derivatives'],
+  },
+  {
+    id: 'bayes_theorem',
+    label: 'Bayes Theorem',
+    subject: 'Statistics',
+    tier: 1,
+    x: 330,
+    y: 325,
+    keywords: ['bayes', 'conditional probability', 'prior', 'posterior', 'naive bayes', 'likelihood'],
+    summary: 'Naye evidence ke base par apni belief/probability ko update karna.',
+    commonMistakeHint: 'P(A|B) aur P(B|A) ko swap karke base rate neglect kar dena.',
+    prerequisites: ['probability'],
+  },
+  {
+    id: 'feature_scaling',
+    label: 'Feature Scaling',
+    subject: 'Data Science',
+    tier: 1,
+    x: 330,
+    y: 425,
+    keywords: ['scaling', 'normalization', 'standardization', 'minmax', 'standardscaler', 'z-score'],
+    summary: 'Saare numeric features ko ek comparable range mein laana.',
+    commonMistakeHint: 'Train/test split se pehle scaler fit karke data leakage kar dena.',
+    prerequisites: ['python_pandas'],
+  },
+
+  // Tier 2: Core Models & Concepts
+  {
+    id: 'linear_regression',
+    label: 'Linear Regression',
+    subject: 'Machine Learning',
+    tier: 2,
+    x: 565,
+    y: 110,
+    keywords: ['linear regression', 'best fit', 'slope intercept', 'ols', 'r-squared', 'r2', 'regression'],
+    summary: 'Input aur continuous output ke beech ek best-fit straight line find karna.',
+    commonMistakeHint: 'Outliers ke presence mein bina check kiye OLS fit karna.',
+    prerequisites: ['linear_algebra', 'cost_function', 'gradient_descent'],
+  },
+  {
+    id: 'logistic_regression',
+    label: 'Logistic Regression',
+    subject: 'Machine Learning',
+    tier: 2,
+    x: 565,
+    y: 230,
+    keywords: ['logistic regression', 'sigmoid', 'binary classification', 'odds', 'threshold', 'decision boundary'],
+    summary: 'Linear score ko sigmoid se 0–1 probability mein map karke classification karna.',
+    commonMistakeHint: 'Naam regression hai par ye classification model hai — threshold 0.5 hamesha best nahi hota.',
+    prerequisites: ['cost_function', 'gradient_descent', 'probability'],
+  },
+  {
+    id: 'overfitting',
+    label: 'Overfitting & Regularization',
+    subject: 'Machine Learning',
+    tier: 2,
+    x: 565,
+    y: 350,
+    keywords: ['overfitting', 'underfitting', 'bias variance', 'regularization', 'l1', 'l2', 'lasso', 'ridge', 'dropout'],
+    summary: 'Training data rat lena vs real unseen data par generalize karna.',
+    commonMistakeHint: 'Sirf training accuracy dekhkar model ko best declare kar dena.',
+    prerequisites: ['linear_regression', 'feature_scaling'],
+  },
+  {
+    id: 'sql_joins',
+    label: 'SQL Joins & Windows',
+    subject: 'SQL',
+    tier: 2,
+    x: 565,
+    y: 438,
+    keywords: ['sql', 'join', 'inner join', 'left join', 'window function', 'rank', 'partition by', 'cte', 'subquery'],
+    summary: 'Multiple relational tables ko combine aur rank karna analysis ke liye.',
+    commonMistakeHint: 'LEFT JOIN ke baad WHERE clause mein right table filter karke use INNER JOIN bana dena.',
+    prerequisites: [],
+  },
+
+  // Tier 3: Advanced Deep Learning & Inference
+  {
+    id: 'backpropagation',
+    label: 'Backpropagation',
+    subject: 'Deep Learning',
+    tier: 3,
+    x: 805,
+    y: 165,
+    keywords: ['backprop', 'backpropagation', 'vanishing gradient', 'exploding gradient', 'neural network', 'mlp', 'activation', 'relu'],
+    summary: 'Output error ko chain rule ke through peeche layers tak bhejkar weights update karna.',
+    commonMistakeHint: 'Weight gradients ko zero_grad() se reset na karke accumulate kar lena.',
+    prerequisites: ['derivatives', 'gradient_descent', 'logistic_regression'],
+  },
+  {
+    id: 'eval_metrics',
+    label: 'Evaluation Metrics',
+    subject: 'Data Science',
+    tier: 3,
+    x: 805,
+    y: 295,
+    keywords: ['precision', 'recall', 'f1', 'roc', 'auc', 'confusion matrix', 'accuracy', 'imbalanced'],
+    summary: 'Imbalanced aur real-world datasets par model ko sahi tareeke se judge karna.',
+    commonMistakeHint: '99% imbalanced data par sirf accuracy ko celebrate karna jab recall near zero ho.',
+    prerequisites: ['bayes_theorem', 'logistic_regression', 'overfitting'],
+  },
+  {
+    id: 'hypothesis_testing',
+    label: 'Hypothesis Testing',
+    subject: 'Statistics',
+    tier: 3,
+    x: 805,
+    y: 410,
+    keywords: ['p-value', 'hypothesis', 't-test', 'chi-square', 'anova', 'null hypothesis', 'confidence interval', 'a/b test'],
+    summary: 'Observed difference real hai ya sirf random chance, ye statistically verify karna.',
+    commonMistakeHint: 'p-value ko "null hypothesis sahi hone ki probability" samajh lena.',
+    prerequisites: ['probability', 'bayes_theorem'],
+  },
+];
+
+const ONTOLOGY_BY_ID = new Map<string, ConceptDefinition>(
+  ONTOLOGY.map((c) => [c.id, c]),
+);
+
+const DEPENDENTS_BY_ID = new Map<string, string[]>();
+for (const c of ONTOLOGY) {
+  for (const pre of c.prerequisites) {
+    const arr = DEPENDENTS_BY_ID.get(pre) ?? [];
+    arr.push(c.id);
+    DEPENDENTS_BY_ID.set(pre, arr);
+  }
+}
+
+// Per-user overrides & sample profile state (in-memory alongside server/store.ts)
+const userOverrides = new Map<string, Map<string, ManualConceptOverride>>();
+const userSampleMode = new Map<string, boolean>();
+// Track follow-up actions ('explain_more' / 'more_example') per assistant message id
+const followupSignalsByMessage = new Map<string, number>();
+
+export function recordFollowupSignal(messageId: string): void {
+  followupSignalsByMessage.set(
+    messageId,
+    (followupSignalsByMessage.get(messageId) ?? 0) + 1,
+  );
+}
+
+function getUserOverrideMap(userId: string): Map<string, ManualConceptOverride> {
+  let map = userOverrides.get(userId);
+  if (!map) {
+    map = new Map();
+    userOverrides.set(userId, map);
+  }
+  return map;
+}
+
+export function updateConceptOverride(
+  userId: string,
+  params: {
+    conceptId: string;
+    confidence?: number;
+    status?: 'mastered' | 'learning' | 'misunderstood' | 'unexplored';
+    mistake?: string;
+  },
+): ConceptDefinition {
+  const def = ONTOLOGY_BY_ID.get(params.conceptId);
+  if (!def) {
+    throw new Error(`Unknown concept_id: ${params.conceptId}`);
+  }
+  const map = getUserOverrideMap(userId);
+  const existing = map.get(def.id) ?? {
+    mistakes: [],
+    updatedAt: new Date().toISOString(),
+  };
+
+  if (typeof params.confidence === 'number' && Number.isFinite(params.confidence)) {
+    existing.confidence = Math.max(0, Math.min(100, Math.round(params.confidence)));
+  }
+  if (params.status) {
+    existing.status = params.status;
+    if (params.confidence === undefined) {
+      if (params.status === 'mastered') existing.confidence = Math.max(existing.confidence ?? 84, 80);
+      if (params.status === 'learning') existing.confidence = existing.confidence ?? 58;
+      if (params.status === 'misunderstood') existing.confidence = Math.min(existing.confidence ?? 32, 42);
+      if (params.status === 'unexplored') existing.confidence = 0;
+    }
+  }
+  if (params.mistake && params.mistake.trim()) {
+    const note = params.mistake.trim().slice(0, 220);
+    const match = existing.mistakes.find(
+      (m) => m.note.toLowerCase() === note.toLowerCase(),
+    );
+    const now = new Date().toISOString();
+    if (match) {
+      match.count += 1;
+      match.lastSeen = now;
+    } else {
+      existing.mistakes.unshift({ note, count: 1, lastSeen: now });
+    }
+    if (!params.status && (existing.confidence ?? 50) > 45) {
+      existing.confidence = Math.max(20, (existing.confidence ?? 55) - 10);
+    }
+  }
+
+  existing.updatedAt = new Date().toISOString();
+  existing.isSample = false;
+  map.set(def.id, existing);
+  return def;
+}
+
+export function loadSampleLearningDna(userId: string): void {
+  const now = new Date().toISOString();
+  const map = new Map<string, ManualConceptOverride>([
+    [
+      'linear_algebra',
+      { confidence: 82, status: 'mastered', mistakes: [], updatedAt: now, isSample: true },
+    ],
+    [
+      'cost_function',
+      { confidence: 79, status: 'mastered', mistakes: [], updatedAt: now, isSample: true },
+    ],
+    [
+      'linear_regression',
+      { confidence: 86, status: 'mastered', mistakes: [], updatedAt: now, isSample: true },
+    ],
+    [
+      'derivatives',
+      {
+        confidence: 26,
+        status: 'unexplored',
+        mistakes: [
+          {
+            note: 'Confuses partial derivative with ordinary derivative during multi-weight updates',
+            count: 2,
+            lastSeen: now,
+          },
+        ],
+        updatedAt: now,
+        isSample: true,
+      },
+    ],
+    [
+      'gradient_descent',
+      {
+        confidence: 34,
+        status: 'misunderstood',
+        mistakes: [
+          {
+            note: 'Sets learning rate too high causing loss divergence on every epoch',
+            count: 3,
+            lastSeen: now,
+          },
+          {
+            note: 'Moves weights in +gradient direction instead of subtracting gradient',
+            count: 2,
+            lastSeen: now,
+          },
+        ],
+        updatedAt: now,
+        isSample: true,
+      },
+    ],
+    [
+      'probability',
+      { confidence: 74, status: 'learning', mistakes: [], updatedAt: now, isSample: true },
+    ],
+    [
+      'python_pandas',
+      { confidence: 88, status: 'mastered', mistakes: [], updatedAt: now, isSample: true },
+    ],
+    [
+      'feature_scaling',
+      {
+        confidence: 48,
+        status: 'misunderstood',
+        mistakes: [
+          {
+            note: 'Applies StandardScaler before train-test split causing data leakage',
+            count: 2,
+            lastSeen: now,
+          },
+        ],
+        updatedAt: now,
+        isSample: true,
+      },
+    ],
+    [
+      'backpropagation',
+      {
+        confidence: 28,
+        status: 'misunderstood',
+        mistakes: [
+          {
+            note: 'Forgets chain rule factor when propagating error across hidden layers',
+            count: 1,
+            lastSeen: now,
+          },
+        ],
+        updatedAt: now,
+        isSample: true,
+      },
+    ],
+  ]);
+
+  userOverrides.set(userId, map);
+  userSampleMode.set(userId, true);
+}
+
+export function resetLearningDna(userId: string): void {
+  userOverrides.delete(userId);
+  userSampleMode.set(userId, false);
+}
+
+function matchConceptsInText(text: string): ConceptDefinition[] {
+  const lower = text.toLowerCase();
+  const hits: ConceptDefinition[] = [];
+  for (const def of ONTOLOGY) {
+    if (def.keywords.some((kw) => lower.includes(kw))) {
+      hits.push(def);
+    }
+  }
+  return hits;
+}
+
+export function buildLearningDna(userId: string): LearningDnaResponse {
+  const conversations = listRawConversationsForUser(userId);
+  const feedbackMap = listRawFeedbackMap();
+  const savedItems = listRawSavedForUser(userId);
+  const savedMsgIds = new Set(savedItems.map((s) => s.messageId));
+  const overrides = userOverrides.get(userId) ?? new Map<string, ManualConceptOverride>();
+  const isSample = Boolean(userSampleMode.get(userId));
+
+  // Aggregate organic signals per concept from real conversations
+  const signals = new Map<
+    string,
+    {
+      attempts: number;
+      thumbsUp: number;
+      thumbsDown: number;
+      followups: number;
+      savedCount: number;
+      lastActivity: string | null;
+      autoMistakes: Array<{ note: string; count: number; lastSeen: string }>;
+    }
+  >();
+
+  const ensureSignal = (id: string) => {
+    let s = signals.get(id);
+    if (!s) {
+      s = {
+        attempts: 0,
+        thumbsUp: 0,
+        thumbsDown: 0,
+        followups: 0,
+        savedCount: 0,
+        lastActivity: null,
+        autoMistakes: [],
+      };
+      signals.set(id, s);
+    }
+    return s;
+  };
+
+  for (const conv of conversations) {
+    const msgs = getMessagesForConversation(conv.id);
+    for (let i = 0; i < msgs.length; i++) {
+      const m = msgs[i];
+      if (m.role !== 'user') continue;
+      const hits = matchConceptsInText(`${m.content} ${conv.subject}`);
+      if (!hits.length) continue;
+
+      const reply = msgs.slice(i + 1).find((x) => x.role === 'assistant');
+      const fb = reply ? feedbackMap.get(reply.id) : undefined;
+      const fu = reply ? followupSignalsByMessage.get(reply.id) ?? 0 : 0;
+      const saved = reply ? savedMsgIds.has(reply.id) : false;
+
+      for (const hit of hits) {
+        const s = ensureSignal(hit.id);
+        s.attempts += 1;
+        if (fb?.rating === 1) s.thumbsUp += 1;
+        if (fb?.rating === -1) s.thumbsDown += 1;
+        s.followups += fu;
+        if (saved) s.savedCount += 1;
+        if (!s.lastActivity || m.createdAt > s.lastActivity) {
+          s.lastActivity = m.createdAt;
+        }
+        if (fb?.rating === -1 || fu >= 2) {
+          const existingM = s.autoMistakes.find((am) => am.note === hit.commonMistakeHint);
+          if (existingM) {
+            existingM.count += 1;
+            existingM.lastSeen = m.createdAt;
+          } else {
+            s.autoMistakes.push({
+              note: hit.commonMistakeHint,
+              count: 1,
+              lastSeen: m.createdAt,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  // First pass: compute base status & confidence for every concept
+  const nodeMap = new Map<string, ConceptNodeState>();
+  let anyActivity = false;
+
+  for (const def of ONTOLOGY) {
+    const sig = signals.get(def.id);
+    const ov = overrides.get(def.id);
+
+    const attempts = sig?.attempts ?? 0;
+    const thumbsUp = sig?.thumbsUp ?? 0;
+    const thumbsDown = sig?.thumbsDown ?? 0;
+    const followups = sig?.followups ?? 0;
+    const savedCount = sig?.savedCount ?? 0;
+
+    // Combine mistakes (manual + inferred from repeated confusion)
+    const mistakes = [...(ov?.mistakes ?? [])].map((m) => ({
+      note: m.note,
+      count: m.count,
+      last_seen: m.lastSeen,
+    }));
+    if (sig?.autoMistakes) {
+      for (const am of sig.autoMistakes) {
+        if (!mistakes.some((m) => m.note.toLowerCase() === am.note.toLowerCase())) {
+          mistakes.push({ note: am.note, count: am.count, last_seen: am.lastSeen });
+        }
+      }
+    }
+
+    let confidence = 0;
+    let status: ConceptStatus = 'unexplored';
+    let source: ConceptNodeState['source'] = 'none';
+
+    if (ov && typeof ov.confidence === 'number') {
+      confidence = ov.confidence;
+      source = ov.isSample ? 'sample' : 'manual';
+      if (ov.status) {
+        status = ov.status;
+      } else if (confidence >= 75) {
+        status = 'mastered';
+      } else if (confidence <= 45 && (mistakes.length > 0 || thumbsDown > 0)) {
+        status = 'misunderstood';
+      } else if (confidence > 0) {
+        status = 'learning';
+      }
+      if (attempts > 0 || ov.confidence > 0 || mistakes.length > 0) {
+        anyActivity = true;
+      }
+    } else if (attempts > 0) {
+      // Derive confidence honestly from real chat interactions
+      let score = 56;
+      score += Math.min(24, attempts * 6);
+      score += thumbsUp * 12;
+      score -= thumbsDown * 18;
+      score -= Math.min(18, followups * 7);
+      score += savedCount * 4;
+      confidence = Math.max(12, Math.min(96, Math.round(score)));
+      source = 'chat';
+      anyActivity = true;
+
+      if (thumbsDown > 0 || followups >= 2 || confidence < 48) {
+        status = 'misunderstood';
+      } else if (confidence >= 75) {
+        status = 'mastered';
+      } else {
+        status = 'learning';
+      }
+    }
+
+    nodeMap.set(def.id, {
+      id: def.id,
+      label: def.label,
+      subject: def.subject,
+      tier: def.tier,
+      x: def.x,
+      y: def.y,
+      summary: def.summary,
+      status,
+      confidence,
+      attempts,
+      thumbs_up: thumbsUp,
+      thumbs_down: thumbsDown,
+      followups,
+      saved_count: savedCount,
+      repeated_mistakes: mistakes,
+      prerequisites: [...def.prerequisites],
+      dependents: [...(DEPENDENTS_BY_ID.get(def.id) ?? [])],
+      missing_prerequisites: [],
+      last_activity: sig?.lastActivity ?? ov?.updatedAt ?? null,
+      source,
+    });
+  }
+
+  // Second pass: infer missing prerequisites from every struggling/misunderstood node
+  const gapEdgeKeys = new Set<string>();
+  const insights: BridgeInsight[] = [];
+
+  for (const node of nodeMap.values()) {
+    if (node.status !== 'misunderstood') continue;
+
+    for (const preId of node.prerequisites) {
+      const preNode = nodeMap.get(preId);
+      if (!preNode) continue;
+
+      if (preNode.confidence < 60 && preNode.status !== 'mastered') {
+        node.missing_prerequisites.push(preId);
+        if (preNode.status === 'unexplored' || preNode.status === 'learning') {
+          preNode.status = 'prerequisite_missing';
+          if (preNode.source === 'none') preNode.source = 'inferred';
+        }
+        gapEdgeKeys.add(`${preId}->${node.id}`);
+
+        // Check if there is a mastered dependent/sibling connected to this struggling node
+        const masteredSibling = node.dependents
+          .map((dId) => nodeMap.get(dId))
+          .find((d) => d && d.status === 'mastered');
+
+        if (masteredSibling) {
+          gapEdgeKeys.add(`${node.id}->${masteredSibling.id}`);
+        }
+
+        const masteredLabel = masteredSibling ? masteredSibling.label : null;
+        const mistakeTotal = node.repeated_mistakes.reduce((sum, m) => sum + m.count, 0);
+
+        insights.push({
+          id: `${preId}__${node.id}`,
+          mastered_concept_id: masteredSibling?.id ?? null,
+          mastered_concept_label: masteredLabel,
+          struggling_concept_id: node.id,
+          struggling_concept_label: node.label,
+          missing_prerequisite_id: preId,
+          missing_prerequisite_label: preNode.label,
+          subject: preNode.subject,
+          headline: masteredLabel
+            ? `${masteredLabel} mastered, but ${node.label} needs ${preNode.label}`
+            : `Missing prerequisite for ${node.label}: ${preNode.label}`,
+          detail: masteredLabel
+            ? `You understand ${masteredLabel} (${masteredSibling?.confidence}% confidence), yet ${node.label} is at ${node.confidence}%${mistakeTotal ? ` with ${mistakeTotal} repeated mistake${mistakeTotal > 1 ? 's' : ''}` : ''}. Strengthening ${preNode.label} directly unlocks it.`
+            : `${node.label} is currently at ${node.confidence}% confidence${mistakeTotal ? ` with ${mistakeTotal} repeated mistake${mistakeTotal > 1 ? 's' : ''}` : ''}. Reviewing ${preNode.label} will fill the foundation gap.`,
+          suggested_prompt: masteredLabel
+            ? `Mujhe ${masteredLabel} samajh aa gaya hai, par ${node.label} mein baar-baar confusion hoti hai. Kya tum ${preNode.label} ko simple Hinglish mein samjha sakte ho taaki ${node.label} crystal clear ho jaye?`
+            : `Mujhe ${node.label} samajhne mein problem ho rahi hai. Pehle iska missing prerequisite ${preNode.label} simple Hinglish example ke saath samjhao.`,
+        });
+      }
+    }
+  }
+
+  // Sort insights prioritizing those connecting a mastered concept
+  insights.sort((a, b) => {
+    const aScore = (a.mastered_concept_id ? 10 : 0) + (nodeMap.get(a.struggling_concept_id)?.repeated_mistakes.length ?? 0);
+    const bScore = (b.mastered_concept_id ? 10 : 0) + (nodeMap.get(b.struggling_concept_id)?.repeated_mistakes.length ?? 0);
+    return bScore - aScore;
+  });
+
+  // Build graph edges
+  const edges: GraphEdge[] = [];
+  for (const def of ONTOLOGY) {
+    for (const preId of def.prerequisites) {
+      const key = `${preId}->${def.id}`;
+      edges.push({
+        from: preId,
+        to: def.id,
+        relation: def.tier - (ONTOLOGY_BY_ID.get(preId)?.tier ?? 0) === 1 ? 'prerequisite' : 'builds_on',
+        is_gap_path: gapEdgeKeys.has(key),
+      });
+    }
+  }
+
+  const concepts = Array.from(nodeMap.values());
+  const tracked = concepts.filter((c) => c.status !== 'unexplored');
+  const masteredCount = concepts.filter((c) => c.status === 'mastered').length;
+  const misunderstoodCount = concepts.filter((c) => c.status === 'misunderstood').length;
+  const learningCount = concepts.filter((c) => c.status === 'learning').length;
+  const missingCount = concepts.filter((c) => c.status === 'prerequisite_missing').length;
+  const repeatedMistakesTotal = concepts.reduce(
+    (sum, c) => sum + c.repeated_mistakes.reduce((s, m) => s + m.count, 0),
+    0,
+  );
+
+  const scoredNodes = concepts.filter((c) => c.confidence > 0);
+  const avgConfidence = scoredNodes.length
+    ? Math.round(scoredNodes.reduce((s, c) => s + c.confidence, 0) / scoredNodes.length)
+    : null;
+
+  const subjects = Array.from(new Set(ONTOLOGY.map((c) => c.subject)));
+
+  return {
+    has_activity: anyActivity,
+    is_sample: isSample,
+    summary: {
+      concepts_tracked: tracked.length,
+      concepts_mastered: masteredCount,
+      concepts_misunderstood: misunderstoodCount,
+      concepts_learning: learningCount,
+      missing_prerequisites: missingCount,
+      repeated_mistakes_total: repeatedMistakesTotal,
+      average_confidence: avgConfidence,
+    },
+    insights,
+    concepts,
+    edges,
+    subjects,
+    updated_at: new Date().toISOString(),
+  };
+}

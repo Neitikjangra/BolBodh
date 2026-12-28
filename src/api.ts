@@ -1,9 +1,12 @@
 import type {
+  AutopsyCaseSummary,
+  AutopsySession,
   ChatResponse,
   ConversationDetail,
   EvaluationSummaryResponse,
   HealthResponse,
   HistoryResponse,
+  LearningDnaResponse,
   MetricsResponse,
   SavedDoubtItem,
   SavedDoubtList,
@@ -70,6 +73,10 @@ export const api = {
   metrics: (userId: string) => request<MetricsResponse>('/metrics', userId),
   evaluationSummary: (userId: string) =>
     request<EvaluationSummaryResponse>('/evaluation/summary', userId),
+  runEvaluation: (userId: string) =>
+    request<EvaluationSummaryResponse>('/evaluation/run', userId, {
+      method: 'POST',
+    }),
   history: (userId: string, limit = 50) =>
     request<HistoryResponse>(`/history?limit=${limit}`, userId),
   conversation: (userId: string, conversationId: string) =>
@@ -125,6 +132,57 @@ export const api = {
     },
   ) =>
     request<{ id: string; updated: boolean }>('/feedback', userId, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  learningDna: (userId: string) =>
+    request<LearningDnaResponse>('/learning-dna', userId),
+  updateConcept: (
+    userId: string,
+    payload: {
+      concept_id: string;
+      confidence?: number;
+      status?: 'mastered' | 'learning' | 'misunderstood' | 'unexplored';
+      mistake?: string;
+    },
+  ) =>
+    request<LearningDnaResponse>('/learning-dna/concept', userId, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  loadSampleLearningDna: (userId: string) =>
+    request<LearningDnaResponse>('/learning-dna/seed-example', userId, {
+      method: 'POST',
+    }),
+  resetLearningDna: (userId: string) =>
+    request<LearningDnaResponse>('/learning-dna/reset', userId, {
+      method: 'DELETE',
+    }),
+  autopsyCases: (userId: string) =>
+    request<{ cases: AutopsyCaseSummary[] }>('/autopsy/cases', userId),
+  autopsyHistory: (userId: string) =>
+    request<{ sessions: AutopsySession[] }>('/autopsy/history', userId),
+  startAutopsy: (
+    userId: string,
+    payload: { case_id?: string; question?: string; student_answer?: string },
+  ) =>
+    request<AutopsySession>('/autopsy/start', userId, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  diagnoseAutopsy: (
+    userId: string,
+    payload: { session_id: string; option_id: string },
+  ) =>
+    request<AutopsySession>('/autopsy/diagnose', userId, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  retestAutopsy: (
+    userId: string,
+    payload: { session_id: string; option_id: string },
+  ) =>
+    request<AutopsySession>('/autopsy/retest', userId, {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

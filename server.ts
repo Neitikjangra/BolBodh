@@ -16,8 +16,8 @@ import {
   sanitiseQuestion,
 } from './server/security.ts';
 import { rateLimiter } from './server/rateLimit.ts';
-import { detectLanguage } from './server/ai/languageDetector.ts';
-import { resolveSubject } from './server/ai/subjectDetector.ts';
+import { detectLanguageDetailed } from './server/ai/languageDetector.ts';
+import { classifySubjectDetailed } from './server/ai/subjectDetector.ts';
 import { buildPrompt } from './server/ai/promptBuilder.ts';
 import { validateAnswer } from './server/ai/outputValidator.ts';
 import {
@@ -39,7 +39,24 @@ import {
   saveDoubt,
   submitFeedback,
 } from './server/store.ts';
-import { buildEvaluationSummary } from './server/evaluationService.ts';
+import {
+  buildEvaluationSummary,
+  runHeldOutEvaluation,
+} from './server/evaluationService.ts';
+import {
+  buildLearningDna,
+  loadSampleLearningDna,
+  recordFollowupSignal,
+  resetLearningDna,
+  updateConceptOverride,
+} from './server/learningDnaService.ts';
+import {
+  listAutopsyCases,
+  listAutopsyHistory,
+  startAutopsySession,
+  submitDiagnosticChoice,
+  submitRetestChoice,
+} from './server/doubtAutopsyService.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -145,8 +162,11 @@ async function startServer() {
         throw new AppError(422, 'conversation_id must be a valid UUID.');
       }
 
-      const language = detectLanguage(question);
-      const subject = resolveSubject(requestedSubject, question);
+      const langResult = detectLanguageDetailed(question);
+      const subjectResult = classifySubjectDetailed(question);
+      const language = langResult.language;
+      const subject =
+        requestedSubject !== 'Other' ? requestedSubject : subjectResult.subject;
 
       const { conversation, history } = getOrCreateConversation({
         userId,
@@ -207,7 +227,15 @@ async function startServer() {
         provider: routed.response.provider,
         latency_ms: routed.response.latencyMs,
         language_detected: language,
+        language_confidence: langResult.confidence,
+        language_ambiguous: langResult.isAmbiguous,
         subject,
+        subject_detected: subjectResult.subject,
+        subject_confidence: subjectResult.confidence,
+        secondary_subjects: subjectResult.secondarySubjects,
+        is_multi_subject: subjectResult.isMultiSubject,
+        needs_clarification: subjectResult.needsClarification,
+        clarification_question: subjectResult.clarificationQuestion,
         level,
         format_ok: validation.formatOk,
         warnings: validation.warnings,
@@ -246,7 +274,7 @@ async function startServer() {
         userId,
       );
       const question = precedingQuestion?.content ?? 'the previous question';
-      const language = detectLanguage(question);
+      const language = detectLanguageDetailed(question).language;
 
       const { history } = getOrCreateConversation({
         userId,
@@ -289,6 +317,7 @@ async function startServer() {
         latencyMs: routed.response.latencyMs,
         estimatedCost: routed.response.estimatedCost,
       });
+      recordFollowupSignal(messageId);
 
       res.json({
         conversation_id: conversation.id,
@@ -419,14 +448,158 @@ async function startServer() {
     res.json(computeMetrics());
   });
 
+  // GET /api/v1/learning-dna
+  api.get(
+    '/learning-dna',
+    asyncHandler((req, res) => {
+      const userId = getUserId(req);
+      res.json(buildLearningDna(userId));
+    }),
+  );
+
+  // POST /api/v1/learning-dna/concept
+  api.post(
+    '/learning-dna/concept',
+    asyncHandler((req, res) => {
+      const userId = getUserId(req);
+      const conceptId =
+        typeof req.body?.concept_id === 'string' ? req.body.concept_id.trim() : '';
+      if (!conceptId) {
+        throw new AppError(422, 'concept_id is required.');
+      }
+      const confidence =
+        typeof req.body?.confidence === 'number' ? req.body.confidence : undefined;
+      const rawStatus =
+        typeof req.body?.status === 'string' ? req.body.status.trim() : undefined;
+      const allowedStatuses = ['mastered', 'learning', 'misunderstood', 'unexplored'];
+      const status =
+        rawStatus && allowedStatuses.includes(rawStatus)
+          ? (rawStatus as 'mastered' | 'learning' | 'misunderstood' | 'unexplored')
+          : undefined;
+      const mistake =
+        typeof req.body?.mistake === 'string' ? req.body.mistake : undefined;
+
+      try {
+        updateConceptOverride(userId, { conceptId, confidence, status, mistake });
+      } catch (err) {
+        throw new AppError(404, err instanceof Error ? err.message : 'Unknown concept.');
+      }
+      res.json(buildLearningDna(userId));
+    }),
+  );
+
+  // POST /api/v1/learning-dna/seed-example
+  api.post(
+    '/learning-dna/seed-example',
+    asyncHandler((req, res) => {
+      const userId = getUserId(req);
+      loadSampleLearningDna(userId);
+      res.json(buildLearningDna(userId));
+    }),
+  );
+
+  // DELETE /api/v1/learning-dna/reset
+  api.delete(
+    '/learning-dna/reset',
+    asyncHandler((req, res) => {
+      const userId = getUserId(req);
+      resetLearningDna(userId);
+      res.json(buildLearningDna(userId));
+    }),
+  );
+
+  // GET /api/v1/autopsy/cases
+  api.get('/autopsy/cases', (_req, res) => {
+    res.json({ cases: listAutopsyCases() });
+  });
+
+  // GET /api/v1/autopsy/history
+  api.get(
+    '/autopsy/history',
+    asyncHandler((req, res) => {
+      const userId = getUserId(req);
+      res.json({ sessions: listAutopsyHistory(userId) });
+    }),
+  );
+
+  // POST /api/v1/autopsy/start
+  api.post(
+    '/autopsy/start',
+    asyncHandler((req, res) => {
+      const userId = getUserId(req);
+      const caseId =
+        typeof req.body?.case_id === 'string' ? req.body.case_id.trim() : null;
+      const question =
+        typeof req.body?.question === 'string' ? req.body.question.slice(0, 600) : null;
+      const studentAnswer =
+        typeof req.body?.student_answer === 'string'
+          ? req.body.student_answer.slice(0, 600)
+          : null;
+      try {
+        res.json(startAutopsySession({ userId, caseId, question, studentAnswer }));
+      } catch (err) {
+        throw new AppError(422, err instanceof Error ? err.message : 'Invalid input.');
+      }
+    }),
+  );
+
+  // POST /api/v1/autopsy/diagnose
+  api.post(
+    '/autopsy/diagnose',
+    asyncHandler((req, res) => {
+      const userId = getUserId(req);
+      const sessionId =
+        typeof req.body?.session_id === 'string' ? req.body.session_id.trim() : '';
+      const optionId =
+        typeof req.body?.option_id === 'string' ? req.body.option_id.trim() : '';
+      if (!isValidUuid(sessionId) || !optionId) {
+        throw new AppError(422, 'Valid session_id and option_id are required.');
+      }
+      try {
+        res.json(submitDiagnosticChoice({ userId, sessionId, optionId }));
+      } catch (err) {
+        throw new AppError(404, err instanceof Error ? err.message : 'Session not found.');
+      }
+    }),
+  );
+
+  // POST /api/v1/autopsy/retest
+  api.post(
+    '/autopsy/retest',
+    asyncHandler((req, res) => {
+      const userId = getUserId(req);
+      const sessionId =
+        typeof req.body?.session_id === 'string' ? req.body.session_id.trim() : '';
+      const optionId =
+        typeof req.body?.option_id === 'string' ? req.body.option_id.trim() : '';
+      if (!isValidUuid(sessionId) || !optionId) {
+        throw new AppError(422, 'Valid session_id and option_id are required.');
+      }
+      try {
+        res.json(submitRetestChoice({ userId, sessionId, optionId }));
+      } catch (err) {
+        throw new AppError(404, err instanceof Error ? err.message : 'Session not found.');
+      }
+    }),
+  );
+
   // GET /api/v1/evaluation/summary
   api.get('/evaluation/summary', (_req, res) => {
     res.json(buildEvaluationSummary());
   });
 
+  // POST /api/v1/evaluation/run
+  api.post(
+    '/evaluation/run',
+    asyncHandler((_req, res) => {
+      runHeldOutEvaluation();
+      res.json(buildEvaluationSummary());
+    }),
+  );
+
   app.use('/api/v1', api);
 
-  // Lightweight /docs endpoint mirroring FastAPI link in Settings
+  // Lightweight /docs endpoint
   app.get('/docs', (_req, res) => {
     res.json({
       title: 'BolBodh API',
@@ -443,7 +616,17 @@ async function startServer() {
         'GET /api/v1/saved',
         'DELETE /api/v1/saved/:savedId',
         'GET /api/v1/metrics',
+        'GET /api/v1/learning-dna',
+        'POST /api/v1/learning-dna/concept',
+        'POST /api/v1/learning-dna/seed-example',
+        'DELETE /api/v1/learning-dna/reset',
+        'GET /api/v1/autopsy/cases',
+        'GET /api/v1/autopsy/history',
+        'POST /api/v1/autopsy/start',
+        'POST /api/v1/autopsy/diagnose',
+        'POST /api/v1/autopsy/retest',
         'GET /api/v1/evaluation/summary',
+        'POST /api/v1/evaluation/run',
       ],
     });
   });

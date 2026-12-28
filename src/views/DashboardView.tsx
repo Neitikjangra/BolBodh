@@ -157,13 +157,24 @@ export function DashboardView({
               </strong>
             </div>
           </div>
-          <button
-            type="button"
-            className="hat-btn is-primary is-full"
-            onClick={() => onNavigate('chat')}
-          >
-            Ask a question <ArrowRight size={16} />
-          </button>
+          <div style={{ display: 'flex', gap: '0.65rem', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="hat-btn is-primary"
+              style={{ flex: '1 1 180px' }}
+              onClick={() => onNavigate('chat')}
+            >
+              Ask a question <ArrowRight size={16} />
+            </button>
+            <button
+              type="button"
+              className="hat-btn"
+              style={{ flex: '0 1 auto' }}
+              onClick={() => onNavigate('dna')}
+            >
+              View Learning DNA
+            </button>
+          </div>
         </div>
 
         <div className="hat-learning-plan">

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Bookmark, Send, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { api } from '../api.ts';
 import type { ChatResponse, ThreadEntry } from '../types.ts';
@@ -22,6 +22,8 @@ interface ChatViewProps {
   level: string;
   conversationId: string | null;
   thread: ThreadEntry[];
+  prefilledPrompt?: string | null;
+  onPrefillConsumed?: () => void;
   onConversationChange: (conversationId: string | null) => void;
   onThreadChange: (next: ThreadEntry[]) => void;
   onDataChanged: () => void;
@@ -34,6 +36,8 @@ export function ChatView({
   level,
   conversationId,
   thread,
+  prefilledPrompt,
+  onPrefillConsumed,
   onConversationChange,
   onThreadChange,
   onDataChanged,
@@ -43,6 +47,13 @@ export function ChatView({
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (prefilledPrompt) {
+      setInput(prefilledPrompt);
+      onPrefillConsumed?.();
+    }
+  }, [prefilledPrompt, onPrefillConsumed]);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -193,7 +204,23 @@ export function ChatView({
                 {payload.subject && (
                   <>
                     <span className="bb-meta-sep" aria-hidden="true">·</span>
-                    <span className="hat-badge neutral">{payload.subject}</span>
+                    <span className="hat-badge neutral">
+                      {payload.subject}
+                      {payload.secondary_subjects && payload.secondary_subjects.length > 0
+                        ? ` + ${payload.secondary_subjects.join(', ')}`
+                        : ''}
+                    </span>
+                  </>
+                )}
+                {payload.language_detected && (
+                  <>
+                    <span className="bb-meta-sep" aria-hidden="true">·</span>
+                    <span className="hat-badge neutral bb-tabular">
+                      {payload.language_detected}
+                      {typeof payload.language_confidence === 'number'
+                        ? ` ${Math.round(payload.language_confidence * 100)}%`
+                        : ''}
+                    </span>
                   </>
                 )}
                 {payload.level && (
@@ -225,6 +252,12 @@ export function ChatView({
                 </div>
               )}
             </div>
+
+            {payload.needs_clarification && payload.clarification_question && (
+              <div className="hat-note">
+                <strong>Topic clarification:</strong> {payload.clarification_question}
+              </div>
+            )}
 
             {payload.model_mode === 'seed' && (
               <div className="hat-warn">

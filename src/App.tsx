@@ -5,8 +5,10 @@ import {
   Home,
   LineChart,
   MessageSquare,
+  Network,
   Plus,
   Settings,
+  Stethoscope,
 } from 'lucide-react';
 import { api, newUserId } from './api.ts';
 import { BrandLogo } from './components/BrandLogo.tsx';
@@ -18,6 +20,8 @@ import {
   type ThreadEntry,
 } from './types.ts';
 import { DashboardView } from './views/DashboardView.tsx';
+import { LearningDnaView } from './views/LearningDnaView.tsx';
+import { DoubtAutopsyView } from './views/DoubtAutopsyView.tsx';
 import { ChatView } from './views/ChatView.tsx';
 import { HistoryView } from './views/HistoryView.tsx';
 import { SavedDoubtsView } from './views/SavedDoubtsView.tsx';
@@ -46,6 +50,8 @@ const NAV_GROUPS: Array<{
     label: 'Learn',
     items: [
       { id: 'dashboard', title: 'Dashboard', short: 'Home', icon: Home },
+      { id: 'dna', title: 'Learning DNA', short: 'DNA', icon: Network },
+      { id: 'autopsy', title: 'Doubt Autopsy', short: 'Autopsy', icon: Stethoscope },
       { id: 'chat', title: 'AI Chat', short: 'Chat', icon: MessageSquare },
       { id: 'history', title: 'History', short: 'History', icon: History },
       { id: 'saved', title: 'Saved Doubts', short: 'Saved', icon: Bookmark },
@@ -78,6 +84,7 @@ export default function App() {
   const [healthError, setHealthError] = useState<string | null>(null);
   const [refreshToken, setRefreshToken] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
+  const [draftPrompt, setDraftPrompt] = useState<string | null>(null);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -141,6 +148,17 @@ export default function App() {
   function handleNewConversation() {
     setConversationId(null);
     setThread([]);
+    setDraftPrompt(null);
+    setPage('chat');
+  }
+
+  function handleAskPrompt(prompt: string, targetSubject?: string) {
+    if (targetSubject && (SUBJECTS as readonly string[]).includes(targetSubject)) {
+      setSubject(targetSubject);
+    }
+    setConversationId(null);
+    setThread([]);
+    setDraftPrompt(prompt);
     setPage('chat');
   }
 
@@ -333,6 +351,24 @@ export default function App() {
               onOpenConversation={handleOpenConversation}
             />
           )}
+          {page === 'dna' && (
+            <LearningDnaView
+              userId={userId}
+              refreshToken={refreshToken}
+              onAskPrompt={handleAskPrompt}
+              onOpenAutopsy={() => setPage('autopsy')}
+              onToast={showToast}
+            />
+          )}
+          {page === 'autopsy' && (
+            <DoubtAutopsyView
+              userId={userId}
+              refreshToken={refreshToken}
+              onNavigate={setPage}
+              onDataChanged={bumpRefresh}
+              onToast={showToast}
+            />
+          )}
           {page === 'chat' && (
             <ChatView
               userId={userId}
@@ -340,6 +376,8 @@ export default function App() {
               level={level}
               conversationId={conversationId}
               thread={thread}
+              prefilledPrompt={draftPrompt}
+              onPrefillConsumed={() => setDraftPrompt(null)}
               onConversationChange={setConversationId}
               onThreadChange={setThread}
               onDataChanged={bumpRefresh}

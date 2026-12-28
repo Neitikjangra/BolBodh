@@ -103,6 +103,18 @@ export function getMessagesForConversation(conversationId: string): StoredMessag
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
+export function listRawConversationsForUser(userId: string): StoredConversation[] {
+  return Array.from(conversations.values()).filter((c) => c.userId === userId);
+}
+
+export function listRawFeedbackMap(): ReadonlyMap<string, StoredFeedback> {
+  return feedbackByMessage;
+}
+
+export function listRawSavedForUser(userId: string): StoredSavedDoubt[] {
+  return Array.from(savedDoubts.values()).filter((s) => s.userId === userId);
+}
+
 export function addMessage(params: {
   conversationId: string;
   role: 'user' | 'assistant';
