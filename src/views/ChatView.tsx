@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Bookmark, Send, ThumbsDown, ThumbsUp } from 'lucide-react';
-import { api } from '../api.ts';
+import { ApiError, api } from '../api.ts';
 import type { ChatResponse, ThreadEntry } from '../types.ts';
 
 const SECTION_ORDER: Array<[keyof ChatResponse['answer_sections'], string]> = [
@@ -78,7 +78,20 @@ export function ChatView({
       onThreadChange([...nextThread, { type: 'answer', payload: response }]);
       onDataChanged();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Something went wrong.');
+      if (
+        err instanceof ApiError &&
+        err.status === 404 &&
+        err.message.toLowerCase().includes('conversation not found')
+      ) {
+        onConversationChange(null);
+        onThreadChange(thread);
+        setInput(message);
+        setError(
+          'Previous session expired after a server restart. We started a fresh thread — click Send to ask again.',
+        );
+      } else {
+        setError(err instanceof Error ? err.message : 'Something went wrong.');
+      }
     } finally {
       setLoading(false);
     }
@@ -101,7 +114,13 @@ export function ChatView({
       onThreadChange([...thread, { type: 'answer', payload: result }]);
       onDataChanged();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not regenerate answer.');
+      if (err instanceof ApiError && err.status === 404) {
+        setError(
+          'That earlier answer is no longer in memory after a server restart. Ask the question again to continue.',
+        );
+      } else {
+        setError(err instanceof Error ? err.message : 'Could not regenerate answer.');
+      }
     } finally {
       setLoading(false);
     }

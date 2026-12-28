@@ -9,7 +9,7 @@ import {
   SearchCheck,
   Stethoscope,
 } from 'lucide-react';
-import { api } from '../api.ts';
+import { ApiError, api } from '../api.ts';
 import type { AutopsyCaseSummary, AutopsySession, PageId } from '../types.ts';
 
 interface DoubtAutopsyViewProps {
@@ -133,7 +133,14 @@ export function DoubtAutopsyView({
       await refreshHistory();
       onToast('Root knowledge gap logged to Learning DNA.');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not submit diagnostic choice.');
+      if (err instanceof ApiError && err.status === 404) {
+        setSession(null);
+        setError(
+          'This autopsy session expired after a server restart. Pick a case below to start again.',
+        );
+      } else {
+        setError(err instanceof Error ? err.message : 'Could not submit diagnostic choice.');
+      }
     } finally {
       setBusy(false);
     }
@@ -157,7 +164,14 @@ export function DoubtAutopsyView({
           : 'Gap logged for one more quick review.',
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not grade re-test.');
+      if (err instanceof ApiError && err.status === 404) {
+        setSession(null);
+        setError(
+          'This autopsy session expired after a server restart. Pick a case below to start again.',
+        );
+      } else {
+        setError(err instanceof Error ? err.message : 'Could not grade re-test.');
+      }
     } finally {
       setBusy(false);
     }

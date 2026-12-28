@@ -5,6 +5,7 @@ import { AppError } from '../security.ts';
 import { generateSeedAnswer, type ProviderResponse } from './seedAnswers.ts';
 
 const DEFAULT_PRICING: Record<string, { input: number; output: number }> = {
+  'gemini-2.5-flash': { input: 0.00015, output: 0.0006 },
   'gemini-2.0-flash': { input: 0.0001, output: 0.0004 },
   default: { input: 0.0005, output: 0.0015 },
 };

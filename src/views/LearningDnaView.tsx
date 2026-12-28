@@ -163,6 +163,7 @@ export function LearningDnaView({
 
   async function handleLoadSample() {
     setBusy(true);
+    setError(null);
     try {
       const updated = await api.loadSampleLearningDna(userId);
       setDna(updated);
@@ -179,6 +180,7 @@ export function LearningDnaView({
 
   async function handleReset() {
     setBusy(true);
+    setError(null);
     try {
       const updated = await api.resetLearningDna(userId);
       setDna(updated);
@@ -200,6 +202,7 @@ export function LearningDnaView({
   ) {
     if (!selected || busy) return;
     setBusy(true);
+    setError(null);
     try {
       const updated = await api.updateConcept(userId, {
         concept_id: selected.id,

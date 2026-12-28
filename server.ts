@@ -599,6 +599,15 @@ async function startServer() {
 
   app.use('/api/v1', api);
 
+  // Return JSON 404 for unmatched /api routes instead of falling through to HTML/SPA
+  app.use('/api', (req, res) => {
+    res.status(404).json({
+      error: {
+        message: `API route not found: ${req.method} ${req.originalUrl}`,
+      },
+    });
+  });
+
   // Lightweight /docs endpoint
   app.get('/docs', (_req, res) => {
     res.json({
@@ -644,6 +653,68 @@ async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
   let vite: Awaited<ReturnType<typeof createViteServer>> | null = null;
   if (!isProd) {
+    // Vite 8 injects /@vite/client even with hmr: false and ws: false,
+    // which opens a WebSocket to port 24678 and logs an unhandled rejection.
+    // Serve a minimal compatible shim that keeps CSS injection working with zero WebSockets.
+    const viteClientShim = `
+const sheetsMap = new Map();
+
+export function updateStyle(id, content) {
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement('style');
+    style.setAttribute('type', 'text/css');
+    style.setAttribute('data-vite-dev-id', id);
+    style.textContent = content;
+    document.head.appendChild(style);
+    sheetsMap.set(id, style);
+  } else {
+    style.textContent = content;
+  }
+}
+
+export function removeStyle(id) {
+  const style = sheetsMap.get(id);
+  if (style) {
+    style.remove();
+    sheetsMap.delete(id);
+  }
+}
+
+export function injectQuery(url, queryToInject) {
+  if (!url || !queryToInject) return url;
+  if (url[0] !== '.' && url[0] !== '/') return url;
+  const pathname = url.replace(/[?#].*$/, '');
+  const search = (url.match(/\\?[^#]*/) || [''])[0];
+  const hash = (url.match(/#.*$/) || [''])[0];
+  return pathname + '?' + queryToInject + (search ? '&' + search.slice(1) : '') + hash;
+}
+
+export function createHotContext() {
+  const noop = () => {};
+  return {
+    data: {},
+    accept: noop,
+    acceptExports: noop,
+    dispose: noop,
+    prune: noop,
+    invalidate: noop,
+    decline: noop,
+    on: noop,
+    off: noop,
+    send: noop,
+  };
+}
+
+export class ErrorOverlay {}
+`.trimStart();
+
+    app.get('/@vite/client', (_req, res) => {
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(viteClientShim);
+    });
+
     vite = await createViteServer({
       server: {
         middlewareMode: true,

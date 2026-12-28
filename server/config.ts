@@ -39,7 +39,7 @@ export const config = {
 
   modelProvider: (cleanEnv('MODEL_PROVIDER') || 'gemini').toLowerCase(),
   geminiApiKey: cleanEnv('GEMINI_API_KEY'),
-  geminiModel: cleanEnv('GEMINI_MODEL') || 'gemini-2.0-flash',
+  geminiModel: cleanEnv('GEMINI_MODEL') || 'gemini-2.5-flash',
   geminiApiBase: (
     cleanEnv('GEMINI_API_BASE') || 'https://generativelanguage.googleapis.com/v1beta'
   ).replace(/\/+$/, ''),

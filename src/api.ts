@@ -53,14 +53,28 @@ async function request<T>(
 
   if (!response.ok) {
     let message = `Request failed (HTTP ${response.status})`;
-    try {
-      const payload = (await response.json()) as {
-        error?: { message?: string };
-        detail?: string;
-      };
-      message = payload.error?.message || payload.detail || message;
-    } catch {
-      // ignore json parse error
+    const contentType = response.headers.get('content-type') || '';
+    if (contentType.includes('application/json')) {
+      try {
+        const payload = (await response.json()) as {
+          error?: { message?: string };
+          detail?: string;
+        };
+        message = payload.error?.message || payload.detail || message;
+      } catch {
+        // fall through to generic message
+      }
+    } else if (response.status === 404) {
+      message = `Endpoint /api/v1${path} returned 404. Refresh the page or republish if you are viewing an older shared build.`;
+    } else {
+      try {
+        const text = (await response.text()).trim();
+        if (text && !text.startsWith('<') && text.length <= 200) {
+          message = `${message}: ${text}`;
+        }
+      } catch {
+        // ignore body read error
+      }
     }
     throw new ApiError(response.status, message);
   }
