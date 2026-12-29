@@ -4,6 +4,9 @@ import { config } from './config.ts';
 let pool: Pool | null = null;
 let schemaReadyPromise: Promise<void> | null = null;
 let lastPoolUrl: string | null = null;
+let dbRetryAfterMs = 0;
+
+const DB_COOLDOWN_MS = 15_000;
 
 export function isDatabaseConfigured(): boolean {
   return Boolean(config.supabaseDbUrl);
@@ -18,12 +21,52 @@ function isLocalHost(urlString: string): boolean {
   }
 }
 
-function sanitizeDbError(err: unknown): string {
+export function sanitizeDbError(err: unknown): string {
   const raw = err instanceof Error ? err.message : 'Connection failed.';
-  // Strip any accidental connection string or credentials from error text
-  return raw
+  const cleaned = raw
     .replace(/postgres(?:ql)?:\/\/[^\s'"]+/gi, '[redacted-db-url]')
     .slice(0, 180);
+
+  if (/ENOTFOUND\s+db\.[^\s]+\.supabase\.co/i.test(cleaned)) {
+    return (
+      `${cleaned} — Supabase's direct db.*.supabase.co host is IPv6-only and unreachable from Vercel. ` +
+      'Switch SUPABASE_DB_URL to the Session/Transaction Pooler URL (*.pooler.supabase.com).'
+    );
+  }
+  return cleaned;
+}
+
+export function isDbConnectivityError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { code?: unknown; message?: unknown };
+  const code = typeof e.code === 'string' ? e.code : '';
+  const msg = typeof e.message === 'string' ? e.message : '';
+
+  if (
+    [
+      'ENOTFOUND',
+      'EAI_AGAIN',
+      'ECONNREFUSED',
+      'ECONNRESET',
+      'ETIMEDOUT',
+      'EHOSTUNREACH',
+      'ENETUNREACH',
+      '57P01',
+      '57P02',
+      '57P03',
+      '08000',
+      '08001',
+      '08003',
+      '08004',
+      '08006',
+    ].includes(code)
+  ) {
+    return true;
+  }
+
+  return /ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|timeout|Connection terminated|Database is not configured|getaddrinfo/i.test(
+    msg,
+  );
 }
 
 export function getPool(): Pool | null {
@@ -36,11 +79,12 @@ export function getPool(): Pool | null {
   }
 
   lastPoolUrl = url;
+  dbRetryAfterMs = 0;
   pool = new Pool({
     connectionString: url,
     max: 3,
     idleTimeoutMillis: 10_000,
-    connectionTimeoutMillis: 6_000,
+    connectionTimeoutMillis: 4_500,
     ssl: isLocalHost(url) ? false : { rejectUnauthorized: false },
   });
 
@@ -172,7 +216,40 @@ export async function dbQuery<T extends QueryResultRow = QueryResultRow>(
     throw new Error('Database is not configured.');
   }
   await ensureSchema();
-  return activePool.query<T>(text, values);
+  const result = await activePool.query<T>(text, values);
+  dbRetryAfterMs = 0;
+  return result;
+}
+
+/**
+ * Runs a database operation when SUPABASE_DB_URL is reachable.
+ * If Postgres is unreachable (e.g., IPv6 ENOTFOUND on Vercel or timeout),
+ * gracefully falls back to in-memory storage instead of returning HTTP 500,
+ * while still rethrowing application errors (e.g., 404/422 AppError).
+ */
+export async function withDbFallback<T>(
+  dbOp: () => Promise<T>,
+  memoryOp: () => T | Promise<T>,
+): Promise<T> {
+  if (!isDatabaseConfigured()) {
+    return memoryOp();
+  }
+  if (Date.now() < dbRetryAfterMs) {
+    return memoryOp();
+  }
+
+  try {
+    const value = await dbOp();
+    dbRetryAfterMs = 0;
+    return value;
+  } catch (err) {
+    if (isDbConnectivityError(err)) {
+      dbRetryAfterMs = Date.now() + DB_COOLDOWN_MS;
+      console.warn('[BolBodh DB Fallback]', sanitizeDbError(err));
+      return memoryOp();
+    }
+    throw err;
+  }
 }
 
 export async function checkDatabaseHealth(): Promise<{
@@ -199,12 +276,14 @@ export async function checkDatabaseHealth(): Promise<{
     }
     await activePool.query('SELECT 1');
     await ensureSchema();
+    dbRetryAfterMs = 0;
     return {
       configured: true,
       connected: true,
       detail: 'Connected to Supabase PostgreSQL.',
     };
   } catch (err) {
+    dbRetryAfterMs = Date.now() + DB_COOLDOWN_MS;
     return {
       configured: true,
       connected: false,

@@ -1,4 +1,4 @@
-import { dbQuery, isDatabaseConfigured } from './db.ts';
+import { dbQuery, withDbFallback } from './db.ts';
 import {
   getMessagesForConversation,
   listRawConversationsForUser,
@@ -679,39 +679,44 @@ const userSampleMode = new Map<string, boolean>();
 const followupSignalsByMessage = new Map<string, number>();
 
 export async function recordFollowupSignal(messageId: string): Promise<void> {
-  if (isDatabaseConfigured()) {
-    await dbQuery(
-      `INSERT INTO bb_followup_signals (message_id, count)
-       VALUES ($1, 1)
-       ON CONFLICT (message_id)
-       DO UPDATE SET count = bb_followup_signals.count + 1`,
-      [messageId],
-    );
-    return;
-  }
-  followupSignalsByMessage.set(
-    messageId,
-    (followupSignalsByMessage.get(messageId) ?? 0) + 1,
+  return withDbFallback(
+    async () => {
+      await dbQuery(
+        `INSERT INTO bb_followup_signals (message_id, count)
+         VALUES ($1, 1)
+         ON CONFLICT (message_id)
+         DO UPDATE SET count = bb_followup_signals.count + 1`,
+        [messageId],
+      );
+    },
+    () => {
+      followupSignalsByMessage.set(
+        messageId,
+        (followupSignalsByMessage.get(messageId) ?? 0) + 1,
+      );
+    },
   );
 }
 
 async function getFollowupMapForUser(userId: string): Promise<ReadonlyMap<string, number>> {
-  if (isDatabaseConfigured()) {
-    const res = await dbQuery(
-      `SELECT fs.message_id, fs.count
-         FROM bb_followup_signals fs
-         JOIN bb_messages m ON m.id = fs.message_id
-         JOIN bb_conversations c ON c.id = m.conversation_id
-        WHERE c.user_id = $1`,
-      [userId],
-    );
-    const map = new Map<string, number>();
-    for (const row of res.rows) {
-      map.set(String(row.message_id), Number(row.count));
-    }
-    return map;
-  }
-  return followupSignalsByMessage;
+  return withDbFallback(
+    async () => {
+      const res = await dbQuery(
+        `SELECT fs.message_id, fs.count
+           FROM bb_followup_signals fs
+           JOIN bb_messages m ON m.id = fs.message_id
+           JOIN bb_conversations c ON c.id = m.conversation_id
+          WHERE c.user_id = $1`,
+        [userId],
+      );
+      const map = new Map<string, number>();
+      for (const row of res.rows) {
+        map.set(String(row.message_id), Number(row.count));
+      }
+      return map;
+    },
+    () => followupSignalsByMessage,
+  );
 }
 
 function getUserOverrideMap(userId: string): Map<string, ManualConceptOverride> {
@@ -776,70 +781,76 @@ export async function updateConceptOverride(
   if (!def) {
     throw new Error(`Unknown concept_id: ${params.conceptId}`);
   }
-  const map = isDatabaseConfigured()
-    ? await loadUserOverridesFromDb(userId)
-    : getUserOverrideMap(userId);
-  const existing = map.get(def.id) ?? {
-    mistakes: [],
-    updatedAt: new Date().toISOString(),
+  const applyOverride = (map: Map<string, ManualConceptOverride>): ManualConceptOverride => {
+    const existing = map.get(def.id) ?? {
+      mistakes: [],
+      updatedAt: new Date().toISOString(),
+    };
+
+    if (typeof params.confidence === 'number' && Number.isFinite(params.confidence)) {
+      existing.confidence = Math.max(0, Math.min(100, Math.round(params.confidence)));
+    }
+    if (params.status) {
+      existing.status = params.status;
+      if (params.confidence === undefined) {
+        if (params.status === 'mastered') existing.confidence = Math.max(existing.confidence ?? 84, 80);
+        if (params.status === 'learning') existing.confidence = existing.confidence ?? 58;
+        if (params.status === 'misunderstood') existing.confidence = Math.min(existing.confidence ?? 32, 42);
+        if (params.status === 'unexplored') existing.confidence = 0;
+      }
+    }
+    if (params.mistake && params.mistake.trim()) {
+      const note = params.mistake.trim().slice(0, 220);
+      const match = existing.mistakes.find(
+        (m) => m.note.toLowerCase() === note.toLowerCase(),
+      );
+      const now = new Date().toISOString();
+      if (match) {
+        match.count += 1;
+        match.lastSeen = now;
+      } else {
+        existing.mistakes.unshift({ note, count: 1, lastSeen: now });
+      }
+      if (!params.status && (existing.confidence ?? 50) > 45) {
+        existing.confidence = Math.max(20, (existing.confidence ?? 55) - 10);
+      }
+    }
+
+    existing.updatedAt = new Date().toISOString();
+    existing.isSample = false;
+    return existing;
   };
 
-  if (typeof params.confidence === 'number' && Number.isFinite(params.confidence)) {
-    existing.confidence = Math.max(0, Math.min(100, Math.round(params.confidence)));
-  }
-  if (params.status) {
-    existing.status = params.status;
-    if (params.confidence === undefined) {
-      if (params.status === 'mastered') existing.confidence = Math.max(existing.confidence ?? 84, 80);
-      if (params.status === 'learning') existing.confidence = existing.confidence ?? 58;
-      if (params.status === 'misunderstood') existing.confidence = Math.min(existing.confidence ?? 32, 42);
-      if (params.status === 'unexplored') existing.confidence = 0;
-    }
-  }
-  if (params.mistake && params.mistake.trim()) {
-    const note = params.mistake.trim().slice(0, 220);
-    const match = existing.mistakes.find(
-      (m) => m.note.toLowerCase() === note.toLowerCase(),
-    );
-    const now = new Date().toISOString();
-    if (match) {
-      match.count += 1;
-      match.lastSeen = now;
-    } else {
-      existing.mistakes.unshift({ note, count: 1, lastSeen: now });
-    }
-    if (!params.status && (existing.confidence ?? 50) > 45) {
-      existing.confidence = Math.max(20, (existing.confidence ?? 55) - 10);
-    }
-  }
-
-  existing.updatedAt = new Date().toISOString();
-  existing.isSample = false;
-
-  if (isDatabaseConfigured()) {
-    await dbQuery(
-      `INSERT INTO bb_learning_dna_overrides (user_id, concept_id, confidence, status, mistakes, is_sample, updated_at)
-       VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7)
-       ON CONFLICT (user_id, concept_id)
-       DO UPDATE SET
-         confidence = EXCLUDED.confidence,
-         status = EXCLUDED.status,
-         mistakes = EXCLUDED.mistakes,
-         is_sample = EXCLUDED.is_sample,
-         updated_at = EXCLUDED.updated_at`,
-      [
-        userId,
-        def.id,
-        existing.confidence ?? null,
-        existing.status ?? null,
-        JSON.stringify(existing.mistakes),
-        false,
-        existing.updatedAt,
-      ],
-    );
-  } else {
-    map.set(def.id, existing);
-  }
+  await withDbFallback(
+    async () => {
+      const dbMap = await loadUserOverridesFromDb(userId);
+      const existing = applyOverride(dbMap);
+      await dbQuery(
+        `INSERT INTO bb_learning_dna_overrides (user_id, concept_id, confidence, status, mistakes, is_sample, updated_at)
+         VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7)
+         ON CONFLICT (user_id, concept_id)
+         DO UPDATE SET
+           confidence = EXCLUDED.confidence,
+           status = EXCLUDED.status,
+           mistakes = EXCLUDED.mistakes,
+           is_sample = EXCLUDED.is_sample,
+           updated_at = EXCLUDED.updated_at`,
+        [
+          userId,
+          def.id,
+          existing.confidence ?? null,
+          existing.status ?? null,
+          JSON.stringify(existing.mistakes),
+          false,
+          existing.updatedAt,
+        ],
+      );
+    },
+    () => {
+      const memMap = getUserOverrideMap(userId);
+      memMap.set(def.id, applyOverride(memMap));
+    },
+  );
   return def;
 }
 
@@ -945,51 +956,56 @@ export async function loadSampleLearningDna(userId: string): Promise<void> {
     ],
   ]);
 
-  if (isDatabaseConfigured()) {
-    await dbQuery(`DELETE FROM bb_learning_dna_overrides WHERE user_id = $1`, [userId]);
-    for (const [conceptId, entry] of map.entries()) {
+  await withDbFallback(
+    async () => {
+      await dbQuery(`DELETE FROM bb_learning_dna_overrides WHERE user_id = $1`, [userId]);
+      for (const [conceptId, entry] of map.entries()) {
+        await dbQuery(
+          `INSERT INTO bb_learning_dna_overrides (user_id, concept_id, confidence, status, mistakes, is_sample, updated_at)
+           VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7)`,
+          [
+            userId,
+            conceptId,
+            entry.confidence ?? null,
+            entry.status ?? null,
+            JSON.stringify(entry.mistakes),
+            true,
+            entry.updatedAt,
+          ],
+        );
+      }
       await dbQuery(
-        `INSERT INTO bb_learning_dna_overrides (user_id, concept_id, confidence, status, mistakes, is_sample, updated_at)
-         VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7)`,
-        [
-          userId,
-          conceptId,
-          entry.confidence ?? null,
-          entry.status ?? null,
-          JSON.stringify(entry.mistakes),
-          true,
-          entry.updatedAt,
-        ],
+        `INSERT INTO bb_learning_dna_meta (user_id, is_sample, updated_at)
+         VALUES ($1, TRUE, $2)
+         ON CONFLICT (user_id)
+         DO UPDATE SET is_sample = TRUE, updated_at = EXCLUDED.updated_at`,
+        [userId, now],
       );
-    }
-    await dbQuery(
-      `INSERT INTO bb_learning_dna_meta (user_id, is_sample, updated_at)
-       VALUES ($1, TRUE, $2)
-       ON CONFLICT (user_id)
-       DO UPDATE SET is_sample = TRUE, updated_at = EXCLUDED.updated_at`,
-      [userId, now],
-    );
-    return;
-  }
-
-  userOverrides.set(userId, map);
-  userSampleMode.set(userId, true);
+    },
+    () => {
+      userOverrides.set(userId, map);
+      userSampleMode.set(userId, true);
+    },
+  );
 }
 
 export async function resetLearningDna(userId: string): Promise<void> {
-  if (isDatabaseConfigured()) {
-    await dbQuery(`DELETE FROM bb_learning_dna_overrides WHERE user_id = $1`, [userId]);
-    await dbQuery(
-      `INSERT INTO bb_learning_dna_meta (user_id, is_sample, updated_at)
-       VALUES ($1, FALSE, $2)
-       ON CONFLICT (user_id)
-       DO UPDATE SET is_sample = FALSE, updated_at = EXCLUDED.updated_at`,
-      [userId, new Date().toISOString()],
-    );
-    return;
-  }
-  userOverrides.delete(userId);
-  userSampleMode.set(userId, false);
+  await withDbFallback(
+    async () => {
+      await dbQuery(`DELETE FROM bb_learning_dna_overrides WHERE user_id = $1`, [userId]);
+      await dbQuery(
+        `INSERT INTO bb_learning_dna_meta (user_id, is_sample, updated_at)
+         VALUES ($1, FALSE, $2)
+         ON CONFLICT (user_id)
+         DO UPDATE SET is_sample = FALSE, updated_at = EXCLUDED.updated_at`,
+        [userId, new Date().toISOString()],
+      );
+    },
+    () => {
+      userOverrides.delete(userId);
+      userSampleMode.set(userId, false);
+    },
+  );
 }
 
 function matchesKeyword(textLower: string, kw: string): boolean {
@@ -1019,12 +1035,14 @@ export async function buildLearningDna(userId: string): Promise<LearningDnaRespo
       listRawFeedbackMapForUser(userId),
       listRawSavedForUser(userId),
       getFollowupMapForUser(userId),
-      isDatabaseConfigured()
-        ? loadUserOverridesFromDb(userId)
-        : Promise.resolve(userOverrides.get(userId) ?? new Map<string, ManualConceptOverride>()),
-      isDatabaseConfigured()
-        ? loadUserSampleFlagFromDb(userId)
-        : Promise.resolve(Boolean(userSampleMode.get(userId))),
+      withDbFallback(
+        () => loadUserOverridesFromDb(userId),
+        () => userOverrides.get(userId) ?? new Map<string, ManualConceptOverride>(),
+      ),
+      withDbFallback(
+        () => loadUserSampleFlagFromDb(userId),
+        () => Boolean(userSampleMode.get(userId)),
+      ),
     ]);
   const savedMsgIds = new Set(savedItems.map((s) => s.messageId));
 
