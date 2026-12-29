@@ -1720,8 +1720,13 @@ small, .hat-muted {
 .bb-graph-svg {
   display: block;
   width: 100%;
-  min-width: 680px;
   height: auto;
+}
+
+@media (max-width: 720px) {
+  .bb-graph-svg {
+    min-width: 620px;
+  }
 }
 
 .bb-graph-loading {
@@ -1792,6 +1797,111 @@ small, .hat-muted {
   height: 9px;
   border-radius: 50%;
   flex-shrink: 0;
+}
+
+.bb-view-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-top: 0.65rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--hairline);
+  background: var(--ivory-50);
+  font-size: 0.78rem;
+  color: var(--ink-600);
+}
+
+.bb-view-banner strong {
+  color: var(--teal-950);
+  font-weight: 600;
+}
+
+.bb-view-reset-btn {
+  border: none;
+  background: transparent;
+  padding: 0.15rem 0.35rem;
+  font-family: var(--font-body);
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--teal);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.bb-view-reset-btn:hover {
+  color: var(--teal-950);
+}
+
+.bb-status-guide-panel {
+  margin: 0 0 1.5rem;
+  padding: 1.05rem 1.2rem 1.15rem;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.bb-status-guide-title {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-500);
+  margin-bottom: 0.65rem;
+}
+
+.bb-status-guide-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.65rem;
+}
+
+.bb-guide-card {
+  padding: 0.72rem 0.82rem;
+  border-radius: 12px;
+  border: 1px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 0.28rem;
+}
+
+.bb-guide-head {
+  display: flex;
+  align-items: center;
+  gap: 0.42rem;
+  font-size: 0.78rem;
+  line-height: 1.25;
+}
+
+.bb-guide-card p {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.44;
+  color: var(--ink-800);
+}
+
+.bb-guide-card small {
+  margin-top: auto;
+  padding-top: 0.28rem;
+  font-size: 0.69rem;
+  line-height: 1.36;
+  color: var(--ink-500);
+}
+
+@media (max-width: 1120px) {
+  .bb-status-guide-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 680px) {
+  .bb-status-guide-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 /* Concept Inspector */

@@ -16,7 +16,9 @@ import type { ConceptNode, ConceptStatus, LearningDnaResponse } from '../types.t
 
 interface LearningDnaViewProps {
   userId: string;
+  subject?: string;
   refreshToken: number;
+  onSubjectChange?: (next: string) => void;
   onAskPrompt: (prompt: string, subject: string) => void;
   onOpenAutopsy?: () => void;
   onToast: (message: string) => void;
@@ -31,7 +33,15 @@ type StatusFilter =
 
 const STATUS_META: Record<
   ConceptStatus,
-  { label: string; stroke: string; fill: string; dot: string; text: string }
+  {
+    label: string;
+    stroke: string;
+    fill: string;
+    dot: string;
+    text: string;
+    meaning: string;
+    howToReach: string;
+  }
 > = {
   mastered: {
     label: 'Mastered',
@@ -39,6 +49,8 @@ const STATUS_META: Record<
     fill: '#edf5f4',
     dot: '#036a6c',
     text: '#024648',
+    meaning: 'You understand this topic well and can apply it confidently.',
+    howToReach: 'Reach ~75%+ confidence via helpful answers, Doubt Autopsy, or manual update.',
   },
   learning: {
     label: 'Learning',
@@ -46,6 +58,8 @@ const STATUS_META: Record<
     fill: '#f6faf9',
     dot: '#64928f',
     text: '#244544',
+    meaning: 'You have started practicing this topic, but it is still in progress.',
+    howToReach: 'Shown while you ask doubts or set confidence in the middle range.',
   },
   misunderstood: {
     label: 'Misunderstood',
@@ -53,6 +67,8 @@ const STATUS_META: Record<
     fill: '#fdf2ee',
     dot: '#b85230',
     text: '#742c15',
+    meaning: 'A misconception or repeated mistake was spotted in this topic.',
+    howToReach: 'Triggered by "Not helpful" feedback, logged mistakes, or Doubt Autopsy.',
   },
   prerequisite_missing: {
     label: 'Missing prerequisite',
@@ -60,6 +76,8 @@ const STATUS_META: Record<
     fill: '#fcf7ec',
     dot: '#b88c4a',
     text: '#73501c',
+    meaning: 'An earlier foundation topic needs work before the next topic will click.',
+    howToReach: 'Auto-flagged when you struggle with a later topic built on this foundation.',
   },
   unexplored: {
     label: 'Not started',
@@ -67,26 +85,84 @@ const STATUS_META: Record<
     fill: '#fbfaf6',
     dot: 'rgba(19, 28, 30, 0.25)',
     text: '#5c6d70',
+    meaning: 'No study activity or self-rating has been recorded here yet.',
+    howToReach: 'Click the node to rate yourself, or ask about it in AI Chat.',
   },
 };
 
 const TIER_LABELS: Array<{ x: number; label: string }> = [
-  { x: 110, label: '01 · FOUNDATIONS' },
-  { x: 330, label: '02 · CORE MECHANICS' },
-  { x: 565, label: '03 · CORE MODELS' },
-  { x: 805, label: '04 · APPLIED & DEEP' },
+  { x: 108, label: '01 · FOUNDATIONS' },
+  { x: 336, label: '02 · CORE MECHANICS' },
+  { x: 564, label: '03 · CORE MODELS' },
+  { x: 792, label: '04 · APPLIED & DEEP' },
 ];
 
-const NODE_W = 174;
+const NODE_W = 186;
 const NODE_H = 54;
 
-function trimLabel(label: string): string {
-  return label.length > 22 ? `${label.slice(0, 20)}…` : label;
+function trimLabel(label: string, maxLen = 20): string {
+  return label.length > maxLen ? `${label.slice(0, maxLen - 2).trimEnd()}…` : label;
+}
+
+function normalizeSubjectFilter(subj?: string): string {
+  if (!subj || subj === 'Other') return 'All';
+  return subj;
+}
+
+function layoutConceptsForSubject(concepts: ConceptNode[]): ConceptNode[] {
+  const tierX = [108, 336, 564, 792];
+  const byTier = new Map<number, ConceptNode[]>();
+  for (const c of concepts) {
+    const t = Math.max(0, Math.min(3, c.tier));
+    const list = byTier.get(t) ?? [];
+    list.push(c);
+    byTier.set(t, list);
+  }
+
+  const laidOut: ConceptNode[] = [];
+  for (const c of concepts) {
+    const t = Math.max(0, Math.min(3, c.tier));
+    const siblings = byTier.get(t) ?? [c];
+    const idx = siblings.findIndex((item) => item.id === c.id);
+    const count = siblings.length;
+
+    let y = 250;
+    if (count === 2) {
+      y = idx === 0 ? 175 : 335;
+    } else if (count === 3) {
+      y = [125, 255, 385][idx] ?? 255;
+    } else if (count > 3) {
+      const top = 95;
+      const bottom = 420;
+      y = top + ((bottom - top) * idx) / (count - 1);
+    }
+
+    laidOut.push({
+      ...c,
+      x: tierX[t],
+      y,
+    });
+  }
+  return laidOut;
+}
+
+function pickPreferredConceptId(nodes: ConceptNode[], fallbackId?: string): string {
+  return (
+    nodes.find((c) => c.status === 'misunderstood')?.id ||
+    nodes.find((c) => c.status === 'prerequisite_missing')?.id ||
+    nodes.find((c) => c.status === 'learning')?.id ||
+    nodes.find((c) => c.status === 'mastered')?.id ||
+    nodes[0]?.id ||
+    fallbackId ||
+    'gradient_descent'
+  );
 }
 
 export function LearningDnaView({
   userId,
+  subject,
   refreshToken,
+  onSubjectChange,
   onAskPrompt,
   onOpenAutopsy,
   onToast,
@@ -97,9 +173,19 @@ export function LearningDnaView({
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string>('gradient_descent');
   const [filter, setFilter] = useState<StatusFilter>('all');
-  const [subjectFilter, setSubjectFilter] = useState<string>('All');
+  const [subjectFilter, setSubjectFilter] = useState<string>(() =>
+    normalizeSubjectFilter(subject),
+  );
   const [mistakeDraft, setMistakeDraft] = useState('');
   const [confidenceDraft, setConfidenceDraft] = useState<number>(0);
+
+  // Sync Learning DNA view whenever the sidebar Subject changes
+  useEffect(() => {
+    if (subject === undefined) return;
+    const mapped = normalizeSubjectFilter(subject);
+    setSubjectFilter(mapped);
+    setFilter('all');
+  }, [subject]);
 
   useEffect(() => {
     let active = true;
@@ -110,12 +196,9 @@ export function LearningDnaView({
         if (!active) return;
         setDna(data);
         setError(null);
-        // Auto-select the top struggling or gap concept if present
         const primary =
           data.insights[0]?.struggling_concept_id ||
-          data.concepts.find((c) => c.status === 'misunderstood')?.id ||
-          data.concepts.find((c) => c.status === 'mastered')?.id ||
-          'gradient_descent';
+          pickPreferredConceptId(data.concepts, 'gradient_descent');
         setSelectedId((curr) =>
           data.concepts.some((c) => c.id === curr) ? curr : primary,
         );
@@ -137,13 +220,90 @@ export function LearningDnaView({
     return map;
   }, [dna]);
 
-  const selected = conceptById.get(selectedId) ?? dna?.concepts[0] ?? null;
+  const isSubjectView = subjectFilter !== 'All';
+
+  const visibleConcepts = useMemo(() => {
+    const all = dna?.concepts ?? [];
+    if (!isSubjectView) {
+      return all
+        .filter((c) => c.in_overview !== false)
+        .map((c) => {
+          const tierX = [108, 336, 564, 792];
+          return { ...c, x: tierX[Math.max(0, Math.min(3, c.tier))] };
+        });
+    }
+    const matching = all.filter((c) => c.subject === subjectFilter);
+    return layoutConceptsForSubject(matching);
+  }, [dna, isSubjectView, subjectFilter]);
+
+  const visibleById = useMemo(() => {
+    const map = new Map<string, ConceptNode>();
+    for (const c of visibleConcepts) map.set(c.id, c);
+    return map;
+  }, [visibleConcepts]);
+
+  const visibleEdges = useMemo(() => {
+    return (dna?.edges ?? []).filter(
+      (edge) => visibleById.has(edge.from) && visibleById.has(edge.to),
+    );
+  }, [dna, visibleById]);
+
+  // Keep selected node valid for the active subject view
+  useEffect(() => {
+    if (visibleConcepts.length === 0) return;
+    if (!visibleById.has(selectedId)) {
+      const preferred =
+        (!isSubjectView && dna?.insights[0]?.struggling_concept_id) ||
+        pickPreferredConceptId(visibleConcepts);
+      setSelectedId(
+        visibleById.has(preferred) ? preferred : visibleConcepts[0].id,
+      );
+    }
+  }, [visibleConcepts, visibleById, selectedId, isSubjectView, dna]);
+
+  const selected =
+    visibleById.get(selectedId) ??
+    conceptById.get(selectedId) ??
+    visibleConcepts[0] ??
+    dna?.concepts[0] ??
+    null;
 
   useEffect(() => {
     if (selected) {
       setConfidenceDraft(selected.confidence);
     }
   }, [selected?.id, selected?.confidence]);
+
+  const activeSummary = useMemo(() => {
+    const nodes = visibleConcepts;
+    const mastered = nodes.filter((c) => c.status === 'mastered').length;
+    const misunderstood = nodes.filter((c) => c.status === 'misunderstood').length;
+    const missingPrereqs = nodes.filter((c) => c.status === 'prerequisite_missing').length;
+    const tracked = nodes.filter((c) => c.status !== 'unexplored').length;
+    const mistakesTotal = nodes.reduce(
+      (sum, c) => sum + c.repeated_mistakes.reduce((s, m) => s + m.count, 0),
+      0,
+    );
+    const activeConf = nodes.filter(
+      (c) => c.confidence > 0 || c.status !== 'unexplored',
+    );
+    const averageConfidence =
+      activeConf.length > 0
+        ? Math.round(
+            activeConf.reduce((sum, c) => sum + c.confidence, 0) / activeConf.length,
+          )
+        : null;
+
+    return {
+      concepts_total: nodes.length,
+      concepts_tracked: tracked,
+      concepts_mastered: mastered,
+      concepts_misunderstood: misunderstood,
+      missing_prerequisites: missingPrereqs,
+      repeated_mistakes_total: mistakesTotal,
+      average_confidence: averageConfidence,
+    };
+  }, [visibleConcepts]);
 
   const highlightedSet = useMemo(() => {
     if (!selected) return new Set<string>();
@@ -155,11 +315,29 @@ export function LearningDnaView({
   }, [selected]);
 
   const matchesFilter = (node: ConceptNode): boolean => {
-    if (subjectFilter !== 'All' && node.subject !== subjectFilter) return false;
     if (filter === 'all') return true;
     if (filter === 'mistakes') return node.repeated_mistakes.length > 0;
     return node.status === filter;
   };
+
+  function handleSelectSubjectFilter(next: string) {
+    setSubjectFilter(next);
+    setFilter('all');
+    if (next !== 'All' && onSubjectChange) {
+      onSubjectChange(next);
+    }
+  }
+
+  function handleJumpToConcept(conceptId: string) {
+    const target = conceptById.get(conceptId);
+    if (!target) return;
+    if (!visibleById.has(conceptId)) {
+      setSubjectFilter(target.subject);
+      setFilter('all');
+      onSubjectChange?.(target.subject);
+    }
+    setSelectedId(conceptId);
+  }
 
   async function handleLoadSample() {
     setBusy(true);
@@ -167,10 +345,18 @@ export function LearningDnaView({
     try {
       const updated = await api.loadSampleLearningDna(userId);
       setDna(updated);
-      setSelectedId('gradient_descent');
       setFilter('all');
-      setSubjectFilter('All');
-      onToast('Loaded sample Learning DNA profile.');
+      if (isSubjectView) {
+        const subjectNodes = updated.concepts.filter((c) => c.subject === subjectFilter);
+        setSelectedId(pickPreferredConceptId(subjectNodes, 'gradient_descent'));
+      } else {
+        setSelectedId('gradient_descent');
+      }
+      onToast(
+        isSubjectView
+          ? `Loaded example profile — showing ${subjectFilter} roadmap.`
+          : 'Loaded sample Learning DNA profile.',
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load sample.');
     } finally {
@@ -234,7 +420,7 @@ export function LearningDnaView({
       count: number;
       status: ConceptStatus;
     }> = [];
-    for (const c of dna?.concepts ?? []) {
+    for (const c of visibleConcepts) {
       for (const m of c.repeated_mistakes) {
         rows.push({
           conceptId: c.id,
@@ -248,9 +434,20 @@ export function LearningDnaView({
     }
     rows.sort((a, b) => b.count - a.count);
     return rows;
-  }, [dna]);
+  }, [visibleConcepts]);
 
-  const primaryInsight = dna?.insights[0] ?? null;
+  const primaryInsight = useMemo(() => {
+    const allInsights = dna?.insights ?? [];
+    if (!isSubjectView) return allInsights[0] ?? null;
+    return (
+      allInsights.find(
+        (ins) =>
+          ins.subject === subjectFilter ||
+          visibleById.has(ins.struggling_concept_id) ||
+          visibleById.has(ins.missing_prerequisite_id),
+      ) ?? null
+    );
+  }, [dna, isSubjectView, subjectFilter, visibleById]);
 
   return (
     <div className="bb-stagger">
@@ -265,15 +462,23 @@ export function LearningDnaView({
           {dna && (
             <div className="bb-meta-line" style={{ marginTop: '0.8rem' }}>
               <span>
-                <strong>{dna.summary.concepts_tracked}</strong> tracked
+                <strong>{isSubjectView ? subjectFilter : 'All subjects overview'}</strong>
               </span>
               <span className="bb-meta-sep" aria-hidden="true">·</span>
               <span>
-                <strong>{dna.summary.concepts_mastered}</strong> mastered
+                <strong>{activeSummary.concepts_total}</strong> concepts shown
               </span>
               <span className="bb-meta-sep" aria-hidden="true">·</span>
               <span>
-                <strong>{dna.summary.missing_prerequisites}</strong> missing prerequisites
+                <strong>{activeSummary.concepts_tracked}</strong> tracked
+              </span>
+              <span className="bb-meta-sep" aria-hidden="true">·</span>
+              <span>
+                <strong>{activeSummary.concepts_mastered}</strong> mastered
+              </span>
+              <span className="bb-meta-sep" aria-hidden="true">·</span>
+              <span>
+                <strong>{activeSummary.missing_prerequisites}</strong> missing prerequisites
               </span>
               {dna.is_sample && (
                 <>
@@ -319,31 +524,39 @@ export function LearningDnaView({
         </div>
       )}
 
-      {/* Five-pillar metrics strip */}
+      {/* Five-pillar metrics strip (scoped to the active subject view) */}
       <div className="bb-dna-metrics">
         <div className="hat-card hat-stat">
-          <div className="hat-stat-label">Concepts mastered</div>
+          <div className="hat-stat-label">
+            Mastered {isSubjectView ? `· ${subjectFilter}` : ''}
+          </div>
           <div className="hat-stat-value bb-text-teal">
-            <AnimatedNumber value={dna?.summary.concepts_mastered} fallback="0" />
+            <AnimatedNumber value={dna ? activeSummary.concepts_mastered : undefined} fallback="0" />
           </div>
         </div>
         <div className="hat-card hat-stat">
           <div className="hat-stat-label">Misunderstood</div>
           <div className="hat-stat-value bb-text-rust">
-            <AnimatedNumber value={dna?.summary.concepts_misunderstood} fallback="0" />
+            <AnimatedNumber
+              value={dna ? activeSummary.concepts_misunderstood : undefined}
+              fallback="0"
+            />
           </div>
         </div>
         <div className="hat-card hat-stat">
           <div className="hat-stat-label">Repeated mistakes</div>
           <div className="hat-stat-value">
-            <AnimatedNumber value={dna?.summary.repeated_mistakes_total} fallback="0" />
+            <AnimatedNumber
+              value={dna ? activeSummary.repeated_mistakes_total : undefined}
+              fallback="0"
+            />
           </div>
         </div>
         <div className="hat-card hat-stat">
           <div className="hat-stat-label">Confidence level</div>
           <div className="hat-stat-value">
             <AnimatedNumber
-              value={dna?.summary.average_confidence}
+              value={dna ? activeSummary.average_confidence : undefined}
               suffix="%"
               fallback="—"
             />
@@ -352,7 +565,10 @@ export function LearningDnaView({
         <div className="hat-card hat-stat">
           <div className="hat-stat-label">Missing prerequisites</div>
           <div className="hat-stat-value bb-text-brass">
-            <AnimatedNumber value={dna?.summary.missing_prerequisites} fallback="0" />
+            <AnimatedNumber
+              value={dna ? activeSummary.missing_prerequisites : undefined}
+              fallback="0"
+            />
           </div>
         </div>
       </div>
@@ -374,7 +590,7 @@ export function LearningDnaView({
                     className="bb-chain-chip is-mastered"
                     onClick={() =>
                       primaryInsight.mastered_concept_id &&
-                      setSelectedId(primaryInsight.mastered_concept_id)
+                      handleJumpToConcept(primaryInsight.mastered_concept_id)
                     }
                   >
                     <CheckCircle2 size={13} /> {primaryInsight.mastered_concept_label}
@@ -385,7 +601,7 @@ export function LearningDnaView({
               <button
                 type="button"
                 className="bb-chain-chip is-struggling"
-                onClick={() => setSelectedId(primaryInsight.struggling_concept_id)}
+                onClick={() => handleJumpToConcept(primaryInsight.struggling_concept_id)}
               >
                 <AlertTriangle size={13} /> {primaryInsight.struggling_concept_label}
               </button>
@@ -393,7 +609,7 @@ export function LearningDnaView({
               <button
                 type="button"
                 className="bb-chain-chip is-missing"
-                onClick={() => setSelectedId(primaryInsight.missing_prerequisite_id)}
+                onClick={() => handleJumpToConcept(primaryInsight.missing_prerequisite_id)}
               >
                 <Target size={13} /> {primaryInsight.missing_prerequisite_label}
               </button>
@@ -414,12 +630,20 @@ export function LearningDnaView({
         !loading && (
           <section className="hat-panel bb-dna-empty">
             <div>
-              <div className="hat-card-kicker">No prerequisite gaps yet</div>
-              <h3>Start building your personal knowledge map</h3>
+              <div className="hat-card-kicker">
+                {isSubjectView
+                  ? `No prerequisite gaps flagged in ${subjectFilter}`
+                  : 'No prerequisite gaps yet'}
+              </div>
+              <h3>
+                {isSubjectView
+                  ? `Build your ${subjectFilter} roadmap step by step`
+                  : 'Start building your personal knowledge map'}
+              </h3>
               <p className="hat-caption" style={{ marginTop: '0.35rem', maxWidth: '58ch' }}>
-                Ask questions in AI Chat, mark helpful or confusing answers, or click any concept
-                node below to record confidence and repeated mistakes. Want to preview how the
-                graph connects concepts first? Load the labelled example profile above.
+                {isSubjectView
+                  ? `Click any ${subjectFilter} concept below to rate your confidence or log a mistake, or ask a question in AI Chat while ${subjectFilter} is selected.`
+                  : 'Ask questions in AI Chat, mark helpful or confusing answers, or click any concept node below to record confidence and repeated mistakes. Want to preview how the graph connects concepts first? Load the labelled example profile above.'}
               </p>
             </div>
           </section>
@@ -457,9 +681,9 @@ export function LearningDnaView({
               className="hat-select bb-subject-filter"
               aria-label="Filter by subject"
               value={subjectFilter}
-              onChange={(e) => setSubjectFilter(e.target.value)}
+              onChange={(e) => handleSelectSubjectFilter(e.target.value)}
             >
-              <option value="All">All subjects</option>
+              <option value="All">All subjects overview</option>
               {(dna?.subjects ?? []).map((subj) => (
                 <option key={subj} value={subj}>
                   {subj}
@@ -468,13 +692,38 @@ export function LearningDnaView({
             </select>
           </div>
 
+          <div className="bb-view-banner">
+            <span>
+              {isSubjectView ? (
+                <>
+                  Showing <strong>{subjectFilter} roadmap</strong> · {visibleConcepts.length}{' '}
+                  concepts from foundations to applied skills
+                </>
+              ) : (
+                <>
+                  Showing <strong>All subjects overview</strong> · {visibleConcepts.length} core
+                  cross-subject concepts (pick a subject to open its dedicated roadmap)
+                </>
+              )}
+            </span>
+            {isSubjectView && (
+              <button
+                type="button"
+                className="bb-view-reset-btn"
+                onClick={() => handleSelectSubjectFilter('All')}
+              >
+                Show all subjects
+              </button>
+            )}
+          </div>
+
           <div className="bb-graph-canvas-wrap">
             {loading && !dna ? (
               <div className="bb-graph-loading">Mapping concept graph…</div>
             ) : (
               <svg
                 className="bb-graph-svg"
-                viewBox="0 0 920 490"
+                viewBox="0 0 904 490"
                 role="img"
                 aria-label="Interactive BolBodh Learning DNA knowledge graph"
               >
@@ -537,9 +786,9 @@ export function LearningDnaView({
                 ))}
 
                 {/* Directed prerequisite edges */}
-                {(dna?.edges ?? []).map((edge) => {
-                  const src = conceptById.get(edge.from);
-                  const dst = conceptById.get(edge.to);
+                {visibleEdges.map((edge) => {
+                  const src = visibleById.get(edge.from);
+                  const dst = visibleById.get(edge.to);
                   if (!src || !dst) return null;
 
                   const x1 = src.x + NODE_W / 2;
@@ -556,7 +805,7 @@ export function LearningDnaView({
                     !isConnectedToSelected &&
                     !edge.is_gap_path &&
                     filter === 'all' &&
-                    subjectFilter === 'All';
+                    !isSubjectView;
 
                   return (
                     <path
@@ -589,17 +838,14 @@ export function LearningDnaView({
                 })}
 
                 {/* Concept nodes */}
-                {(dna?.concepts ?? []).map((node) => {
+                {visibleConcepts.map((node) => {
                   const meta = STATUS_META[node.status];
                   const isSelected = selected?.id === node.id;
                   const inFilter = matchesFilter(node);
                   const isConnected = highlightedSet.has(node.id);
                   const dimmed =
                     !inFilter ||
-                    (filter === 'all' &&
-                      subjectFilter === 'All' &&
-                      selected &&
-                      !isConnected);
+                    (filter === 'all' && !isSubjectView && selected && !isConnected);
 
                   const left = node.x - NODE_W / 2;
                   const top = node.y - NODE_H / 2;
@@ -650,7 +896,10 @@ export function LearningDnaView({
                       />
                       <circle cx={15} cy={20} r={4.2} fill={meta.dot} />
                       <text x={25} y={24} className="bb-node-title" fill={meta.text}>
-                        {trimLabel(node.label)}
+                        {trimLabel(
+                          node.label,
+                          node.status === 'prerequisite_missing' ? 17 : 20,
+                        )}
                       </text>
                       {/* Confidence bar */}
                       <rect
@@ -759,6 +1008,12 @@ export function LearningDnaView({
                   onChange={(e) => setConfidenceDraft(Number(e.target.value))}
                   onMouseUp={() => handleUpdateConcept({ confidence: confidenceDraft })}
                   onTouchEnd={() => handleUpdateConcept({ confidence: confidenceDraft })}
+                  onKeyUp={() => handleUpdateConcept({ confidence: confidenceDraft })}
+                  onBlur={() => {
+                    if (confidenceDraft !== selected.confidence) {
+                      handleUpdateConcept({ confidence: confidenceDraft });
+                    }
+                  }}
                 />
                 <div className="bb-status-actions">
                   {(
@@ -824,7 +1079,7 @@ export function LearningDnaView({
                           key={preId}
                           type="button"
                           className={`bb-link-chip ${isMissing ? 'is-missing' : ''}`}
-                          onClick={() => setSelectedId(preId)}
+                          onClick={() => handleJumpToConcept(preId)}
                         >
                           <span>{pre.label}</span>
                           <small>{isMissing ? 'Missing' : `${pre.confidence}%`}</small>
@@ -903,6 +1158,47 @@ export function LearningDnaView({
             </>
           ) : null}
         </aside>
+      </section>
+
+      {/* Full-width plain-English guide to the 5 Learning DNA labels */}
+      <section className="bb-status-guide-panel" aria-label="Explanation of Learning DNA labels">
+        <div className="bb-status-guide-title">What these labels mean</div>
+        <div className="bb-status-guide-grid">
+          {(
+            [
+              'mastered',
+              'learning',
+              'misunderstood',
+              'prerequisite_missing',
+              'unexplored',
+            ] as ConceptStatus[]
+          ).map((st) => {
+            const meta = STATUS_META[st];
+            return (
+              <div
+                key={st}
+                className="bb-guide-card"
+                style={{ borderColor: meta.stroke, background: meta.fill }}
+              >
+                <div className="bb-guide-head" style={{ color: meta.text }}>
+                  <span
+                    className="bb-legend-dot"
+                    style={{
+                      background: st === 'prerequisite_missing' ? 'transparent' : meta.dot,
+                      border:
+                        st === 'prerequisite_missing'
+                          ? `1.5px dashed ${meta.dot}`
+                          : 'none',
+                    }}
+                  />
+                  <strong>{meta.label}</strong>
+                </div>
+                <p>{meta.meaning}</p>
+                <small>{meta.howToReach}</small>
+              </div>
+            );
+          })}
+        </div>
       </section>
 
       {/* Repeated mistakes & missing prerequisites log */}

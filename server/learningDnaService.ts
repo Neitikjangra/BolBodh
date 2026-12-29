@@ -23,6 +23,7 @@ export interface ConceptDefinition {
   summary: string;
   commonMistakeHint: string;
   prerequisites: string[];
+  inOverview?: boolean;
 }
 
 export interface ConceptNodeState {
@@ -50,6 +51,7 @@ export interface ConceptNodeState {
   missing_prerequisites: string[];
   last_activity: string | null;
   source: 'chat' | 'manual' | 'sample' | 'inferred' | 'none';
+  in_overview: boolean;
 }
 
 export interface GraphEdge {
@@ -288,6 +290,372 @@ const ONTOLOGY: ConceptDefinition[] = [
     commonMistakeHint: 'p-value ko "null hypothesis sahi hone ki probability" samajh lena.',
     prerequisites: ['probability', 'bayes_theorem'],
   },
+
+  // --- Extended per-subject concepts (shown in dedicated subject roadmaps) ---
+  // Machine Learning (+1 to reach 6)
+  {
+    id: 'decision_trees',
+    label: 'Trees & Ensembles',
+    subject: 'Machine Learning',
+    tier: 3,
+    x: 805,
+    y: 230,
+    inOverview: false,
+    keywords: ['decision tree', 'random forest', 'xgboost', 'boosting', 'bagging', 'gini', 'entropy', 'ensemble'],
+    summary: 'Splits aur multiple weak learners ko combine karke strong non-linear predictions banana.',
+    commonMistakeHint: 'Max depth limit na rakh kar decision tree ko training noise rat lene dena.',
+    prerequisites: ['logistic_regression', 'overfitting'],
+  },
+
+  // Deep Learning (+5 to reach 6)
+  {
+    id: 'perceptron_basics',
+    label: 'Perceptron & Weights',
+    subject: 'Deep Learning',
+    tier: 0,
+    x: 110,
+    y: 180,
+    inOverview: false,
+    keywords: ['perceptron', 'neuron', 'weights', 'weighted sum', 'dot product neuron', 'bias term'],
+    summary: 'Single neuron kaise inputs ko weights aur bias ke saath combine karke score banata hai.',
+    commonMistakeHint: 'Bias term ko ignore karke decision boundary ko origin (0,0) par lock kar dena.',
+    prerequisites: [],
+  },
+  {
+    id: 'activation_functions',
+    label: 'Activation Functions',
+    subject: 'Deep Learning',
+    tier: 1,
+    x: 330,
+    y: 180,
+    inOverview: false,
+    keywords: ['activation function', 'relu', 'leaky relu', 'tanh', 'sigmoid', 'softmax', 'non-linearity'],
+    summary: 'ReLU, Sigmoid, aur Softmax se network mein non-linearity add karna.',
+    commonMistakeHint: 'Output layer aur hidden layers mein galti se same activation function laga dena.',
+    prerequisites: ['perceptron_basics'],
+  },
+  {
+    id: 'dl_regularization',
+    label: 'Dropout & BatchNorm',
+    subject: 'Deep Learning',
+    tier: 2,
+    x: 565,
+    y: 140,
+    inOverview: false,
+    keywords: ['dropout', 'batchnorm', 'batch normalization', 'layer norm', 'early stopping', 'weight decay'],
+    summary: 'Deep networks ko stable train karna aur overfitting se bachana.',
+    commonMistakeHint: 'Inference/test time par Dropout band (eval mode) karna bhool jaana.',
+    prerequisites: ['activation_functions', 'backpropagation'],
+  },
+  {
+    id: 'cnns_vision',
+    label: 'CNNs & Pooling',
+    subject: 'Deep Learning',
+    tier: 3,
+    x: 805,
+    y: 130,
+    inOverview: false,
+    keywords: ['cnn', 'convolution', 'conv2d', 'pooling', 'max pooling', 'kernel', 'filter', 'stride', 'padding'],
+    summary: 'Images se edges, textures, aur patterns automatically extract karna.',
+    commonMistakeHint: 'Padding aur stride calculation galat karke spatial shape mismatch kar dena.',
+    prerequisites: ['backpropagation', 'dl_regularization'],
+  },
+  {
+    id: 'transformers_attention',
+    label: 'Transformers & Attention',
+    subject: 'Deep Learning',
+    tier: 3,
+    x: 805,
+    y: 300,
+    inOverview: false,
+    keywords: ['transformer', 'self-attention', 'attention', 'query key value', 'qkv', 'positional encoding', 'token', 'llm'],
+    summary: 'Sequence ke har token ko doosre relevant tokens par focus karne dena.',
+    commonMistakeHint: 'Self-attention mein sqrt(d_k) scaling bhool jaana jisse softmax saturate ho jata hai.',
+    prerequisites: ['backpropagation', 'dl_regularization'],
+  },
+
+  // Statistics (+1 to reach 6)
+  {
+    id: 'correlation_distributions',
+    label: 'Correlation & Spread',
+    subject: 'Statistics',
+    tier: 2,
+    x: 565,
+    y: 260,
+    inOverview: false,
+    keywords: ['correlation', 'covariance', 'pearson', 'spearman', 'skewness', 'interquartile', 'iqr', 'z score'],
+    summary: 'Do variables saath mein kaise move karte hain aur data kitna spread hai.',
+    commonMistakeHint: 'Correlation ko automatically causation maan lena.',
+    prerequisites: ['probability'],
+  },
+
+  // Python for Data Science (+5 to reach 6)
+  {
+    id: 'python_basics',
+    label: 'Lists, Loops & Control',
+    subject: 'Python for Data Science',
+    tier: 0,
+    x: 110,
+    y: 180,
+    inOverview: false,
+    keywords: ['for loop', 'while loop', 'list comprehension', 'indexing', 'slicing', 'tuple', 'if else'],
+    summary: 'Core Python syntax, collections, aur clean loops likhne ki grip.',
+    commonMistakeHint: 'List copy karne ke bajay reference assign karke original list mutate kar dena.',
+    prerequisites: [],
+  },
+  {
+    id: 'python_functions_data',
+    label: 'Functions & Dicts',
+    subject: 'Python for Data Science',
+    tier: 1,
+    x: 330,
+    y: 180,
+    inOverview: false,
+    keywords: ['function', 'def', 'dict', 'dictionary', 'lambda', 'args', 'kwargs', 'set'],
+    summary: 'Reusable functions, key-value lookups, aur fast data mapping.',
+    commonMistakeHint: 'Mutable default argument (`def f(x=[])`) use karke state leak kar dena.',
+    prerequisites: ['python_basics'],
+  },
+  {
+    id: 'numpy_arrays',
+    label: 'NumPy & Vectorization',
+    subject: 'Python for Data Science',
+    tier: 1,
+    x: 330,
+    y: 330,
+    inOverview: false,
+    keywords: ['numpy', 'ndarray', 'broadcasting', 'vectorization', 'reshape', 'axis', 'arange'],
+    summary: 'Python loops ki jagah fast C-level matrix aur array operations.',
+    commonMistakeHint: 'axis=0 (column-wise) aur axis=1 (row-wise) ko Ulta samajh lena.',
+    prerequisites: ['python_basics'],
+  },
+  {
+    id: 'data_visualization',
+    label: 'Matplotlib & Seaborn',
+    subject: 'Python for Data Science',
+    tier: 2,
+    x: 565,
+    y: 280,
+    inOverview: false,
+    keywords: ['matplotlib', 'seaborn', 'histogram', 'boxplot', 'scatter plot', 'heatmap', 'subplot'],
+    summary: 'Distribution, outliers, aur relationships ko clear charts se dekhna.',
+    commonMistakeHint: 'Categorical comparison mein line chart bana dena instead of bar chart.',
+    prerequisites: ['python_pandas'],
+  },
+  {
+    id: 'python_pipelines',
+    label: 'Clean Data Pipelines',
+    subject: 'Python for Data Science',
+    tier: 3,
+    x: 805,
+    y: 230,
+    inOverview: false,
+    keywords: ['apply', 'merge', 'concat', 'pivot_table', 'pipeline', 'method chaining', 'pipe'],
+    summary: 'End-to-end reusable cleaning aur transformation workflows likhna.',
+    commonMistakeHint: 'DataFrame par row-by-row iterrows() use karke code 100x slow kar dena.',
+    prerequisites: ['python_pandas', 'numpy_arrays', 'data_visualization'],
+  },
+
+  // SQL (+5 to reach 6)
+  {
+    id: 'sql_select_where',
+    label: 'SELECT & Filtering',
+    subject: 'SQL',
+    tier: 0,
+    x: 110,
+    y: 180,
+    inOverview: false,
+    keywords: ['select', 'where', 'distinct', 'order by', 'limit', 'like', 'is null', 'between'],
+    summary: 'Tables se exact rows aur columns filter karke nikalna.',
+    commonMistakeHint: '`= NULL` likhna instead of `IS NULL` (SQL three-valued logic).',
+    prerequisites: [],
+  },
+  {
+    id: 'sql_group_by',
+    label: 'GROUP BY & HAVING',
+    subject: 'SQL',
+    tier: 1,
+    x: 330,
+    y: 180,
+    inOverview: false,
+    keywords: ['group by', 'having', 'count', 'sum', 'avg', 'aggregate', 'min', 'max'],
+    summary: 'Rows ko categories mein baant kar metrics aur summaries calculate karna.',
+    commonMistakeHint: 'Aggregate filter ke liye `WHERE` use karna jabki `HAVING` lagta hai.',
+    prerequisites: ['sql_select_where'],
+  },
+  {
+    id: 'sql_ctes_subqueries',
+    label: 'Subqueries & CTEs',
+    subject: 'SQL',
+    tier: 2,
+    x: 565,
+    y: 140,
+    inOverview: false,
+    keywords: ['cte', 'with clause', 'subquery', 'correlated subquery', 'exists', 'in clause'],
+    summary: 'Complex multi-step queries ko readable building blocks mein todna.',
+    commonMistakeHint: '`NOT IN` mein ek bhi NULL value hone par poora result empty aa jaana.',
+    prerequisites: ['sql_group_by', 'sql_joins'],
+  },
+  {
+    id: 'sql_window_functions',
+    label: 'Window Functions',
+    subject: 'SQL',
+    tier: 3,
+    x: 805,
+    y: 140,
+    inOverview: false,
+    keywords: ['window function', 'row_number', 'rank', 'dense_rank', 'lag', 'lead', 'over(', 'partition by'],
+    summary: 'Rows collapse kiye bina running totals, ranks, aur lag comparisons nikalna.',
+    commonMistakeHint: '`RANK()` aur `DENSE_RANK()` ke gap behavior ko confuse kar dena.',
+    prerequisites: ['sql_group_by', 'sql_joins'],
+  },
+  {
+    id: 'sql_indexing',
+    label: 'Keys & Indexing',
+    subject: 'SQL',
+    tier: 3,
+    x: 805,
+    y: 300,
+    inOverview: false,
+    keywords: ['primary key', 'foreign key', 'index', 'explain', 'query plan', 'btree', 'normalization'],
+    summary: 'Relational integrity maintain karna aur slow queries ko fast banana.',
+    commonMistakeHint: 'Har column par index laga dena jisse INSERT/UPDATE operations slow ho jate hain.',
+    prerequisites: ['sql_joins', 'sql_ctes_subqueries'],
+  },
+
+  // Artificial Intelligence (+6)
+  {
+    id: 'ai_agents',
+    label: 'Intelligent Agents',
+    subject: 'Artificial Intelligence',
+    tier: 0,
+    x: 110,
+    y: 220,
+    inOverview: false,
+    keywords: ['intelligent agent', 'rational agent', 'peas', 'environment', 'reflex agent', 'sensor', 'actuator'],
+    summary: 'AI systems jo environment perceive karke goal-oriented actions lete hain.',
+    commonMistakeHint: 'Environment observability (fully vs partially observable) ko ignore kar dena.',
+    prerequisites: [],
+  },
+  {
+    id: 'ai_search',
+    label: 'Search (BFS / DFS)',
+    subject: 'Artificial Intelligence',
+    tier: 1,
+    x: 330,
+    y: 140,
+    inOverview: false,
+    keywords: ['bfs', 'dfs', 'breadth first', 'depth first', 'state space', 'uninformed search', 'ucs'],
+    summary: 'Problem ko states aur actions ke graph mein badal kar solution path dhoondhna.',
+    commonMistakeHint: 'Weighted graph par shortest path ke liye BFS laga dena instead of UCS/Dijkstra.',
+    prerequisites: ['ai_agents'],
+  },
+  {
+    id: 'ai_heuristics_minimax',
+    label: 'A* & Minimax Search',
+    subject: 'Artificial Intelligence',
+    tier: 2,
+    x: 565,
+    y: 140,
+    inOverview: false,
+    keywords: ['a*', 'a star', 'heuristic', 'admissible', 'minimax', 'alpha beta', 'game tree'],
+    summary: 'Heuristics aur pruning ke saath fast optimal paths aur game decisions find karna.',
+    commonMistakeHint: 'Non-admissible heuristic use karke A* ki optimality guarantee tod dena.',
+    prerequisites: ['ai_search'],
+  },
+  {
+    id: 'ai_logic_kb',
+    label: 'Logic & Knowledge Base',
+    subject: 'Artificial Intelligence',
+    tier: 1,
+    x: 330,
+    y: 310,
+    inOverview: false,
+    keywords: ['propositional logic', 'first order logic', 'fol', 'knowledge base', 'inference', 'resolution', 'expert system'],
+    summary: 'Facts aur rules represent karke logically naye conclusions infer karna.',
+    commonMistakeHint: 'Implication `A -> B` aur biconditional `A <-> B` ko interchange kar dena.',
+    prerequisites: ['ai_agents'],
+  },
+  {
+    id: 'ai_mdps_planning',
+    label: 'MDPs & Planning',
+    subject: 'Artificial Intelligence',
+    tier: 2,
+    x: 565,
+    y: 310,
+    inOverview: false,
+    keywords: ['mdp', 'markov', 'bellman', 'policy', 'value iteration', 'planning', 'reward', 'discount factor'],
+    summary: 'Uncertainty ke beech long-term optimal action sequence plan karna.',
+    commonMistakeHint: 'Discount factor gamma=0 aur gamma=1 ke short-sighted vs long-term effect ko ulta samajhna.',
+    prerequisites: ['ai_search', 'ai_logic_kb'],
+  },
+  {
+    id: 'ai_reinforcement_learning',
+    label: 'Reinforcement Learning',
+    subject: 'Artificial Intelligence',
+    tier: 3,
+    x: 805,
+    y: 220,
+    inOverview: false,
+    keywords: ['reinforcement learning', 'q-learning', 'exploration', 'exploitation', 'epsilon greedy', 'policy gradient', 'rl'],
+    summary: 'Trial, error, aur rewards se agent ko autonomous behavior sikhana.',
+    commonMistakeHint: 'Exploration band karke agent ko suboptimal greedy policy mein phansa dena.',
+    prerequisites: ['ai_heuristics_minimax', 'ai_mdps_planning'],
+  },
+
+  // Data Science (+4 to reach 6)
+  {
+    id: 'ds_eda_cleaning',
+    label: 'Data Cleaning & EDA',
+    subject: 'Data Science',
+    tier: 0,
+    x: 110,
+    y: 220,
+    inOverview: false,
+    keywords: ['eda', 'exploratory', 'data cleaning', 'wrangling', 'missing values', 'imputation', 'duplicates', 'outlier'],
+    summary: 'Modeling se pehle raw data inspect karna, nulls handle karna, aur anomalies pakadna.',
+    commonMistakeHint: 'Missing values ko bina distribution dekhe blindly mean se fill kar dena.',
+    prerequisites: [],
+  },
+  {
+    id: 'ds_feature_engineering',
+    label: 'Feature Engineering',
+    subject: 'Data Science',
+    tier: 1,
+    x: 330,
+    y: 140,
+    inOverview: false,
+    keywords: ['feature engineering', 'one hot encoding', 'label encoding', 'binning', 'interaction feature', 'categorical'],
+    summary: 'Raw columns se informative model-ready signals create karna.',
+    commonMistakeHint: 'Unordered categories par Label Encoding laga kar false numeric order bana dena.',
+    prerequisites: ['ds_eda_cleaning'],
+  },
+  {
+    id: 'ds_model_selection',
+    label: 'Cross-Val & Pipelines',
+    subject: 'Data Science',
+    tier: 2,
+    x: 565,
+    y: 220,
+    inOverview: false,
+    keywords: ['cross validation', 'k-fold', 'train test split', 'data leakage', 'grid search', 'sklearn pipeline', 'hyperparameter'],
+    summary: 'Leak-free validation se genuinely best generalizing model select karna.',
+    commonMistakeHint: 'Test set ko hyperparameter tuning mein baar-baar dekhkar test score inflate kar dena.',
+    prerequisites: ['ds_feature_engineering', 'feature_scaling'],
+  },
+  {
+    id: 'ds_storytelling',
+    label: 'Data Storytelling',
+    subject: 'Data Science',
+    tier: 3,
+    x: 805,
+    y: 220,
+    inOverview: false,
+    keywords: ['storytelling', 'dashboard', 'business metric', 'kpi', 'presentation', 'insight', 'executive summary'],
+    summary: 'Model outputs aur metrics ko clear business decisions mein translate karna.',
+    commonMistakeHint: 'Stakeholders ko F1/ROC dikhana bina business impact (cost/revenue/time) explain kiye.',
+    prerequisites: ['eval_metrics', 'ds_model_selection'],
+  },
 ];
 
 const ONTOLOGY_BY_ID = new Map<string, ConceptDefinition>(
@@ -456,6 +824,14 @@ export function loadSampleLearningDna(userId: string): void {
       },
     ],
     [
+      'ds_eda_cleaning',
+      { confidence: 86, status: 'mastered', mistakes: [], updatedAt: now, isSample: true },
+    ],
+    [
+      'ds_feature_engineering',
+      { confidence: 58, status: 'learning', mistakes: [], updatedAt: now, isSample: true },
+    ],
+    [
       'backpropagation',
       {
         confidence: 28,
@@ -482,11 +858,20 @@ export function resetLearningDna(userId: string): void {
   userSampleMode.set(userId, false);
 }
 
+function matchesKeyword(textLower: string, kw: string): boolean {
+  const k = kw.toLowerCase();
+  if (k.length <= 4 && /^[a-z0-9]+$/.test(k)) {
+    const escaped = k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`\\b${escaped}\\b`, 'i').test(textLower);
+  }
+  return textLower.includes(k);
+}
+
 function matchConceptsInText(text: string): ConceptDefinition[] {
   const lower = text.toLowerCase();
   const hits: ConceptDefinition[] = [];
   for (const def of ONTOLOGY) {
-    if (def.keywords.some((kw) => lower.includes(kw))) {
+    if (def.keywords.some((kw) => matchesKeyword(lower, kw))) {
       hits.push(def);
     }
   }
@@ -537,7 +922,7 @@ export function buildLearningDna(userId: string): LearningDnaResponse {
     for (let i = 0; i < msgs.length; i++) {
       const m = msgs[i];
       if (m.role !== 'user') continue;
-      const hits = matchConceptsInText(`${m.content} ${conv.subject}`);
+      const hits = matchConceptsInText(m.content);
       if (!hits.length) continue;
 
       const reply = msgs.slice(i + 1).find((x) => x.role === 'assistant');
@@ -661,6 +1046,7 @@ export function buildLearningDna(userId: string): LearningDnaResponse {
       missing_prerequisites: [],
       last_activity: sig?.lastActivity ?? ov?.updatedAt ?? null,
       source,
+      in_overview: def.inOverview !== false,
     });
   }
 

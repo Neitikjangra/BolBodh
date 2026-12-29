@@ -354,7 +354,9 @@ export default function App() {
           {page === 'dna' && (
             <LearningDnaView
               userId={userId}
+              subject={subject}
               refreshToken={refreshToken}
+              onSubjectChange={setSubject}
               onAskPrompt={handleAskPrompt}
               onOpenAutopsy={() => setPage('autopsy')}
               onToast={showToast}

@@ -248,6 +248,7 @@ export interface ConceptNode {
   missing_prerequisites: string[];
   last_activity: string | null;
   source: 'chat' | 'manual' | 'sample' | 'inferred' | 'none';
+  in_overview?: boolean;
 }
 
 export interface GraphEdge {
