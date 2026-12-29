@@ -7,14 +7,14 @@ import { generateSeedAnswer, type ProviderResponse } from './seedAnswers.ts';
 const DEFAULT_PRICING: Record<string, { input: number; output: number }> = {
   'gemini-helium': { input: 0.00015, output: 0.0006 },
   'gemini-3.5-flash-lite': { input: 0.0001, output: 0.0004 },
-  'gemini-2.5-flash': { input: 0.00015, output: 0.0006 },
+  'gemini-3.8-flash': { input: 0.0002, output: 0.0008 },
   default: { input: 0.0005, output: 0.0015 },
 };
 
 const GEMINI_FALLBACK_MODELS = [
   'gemini-helium',
   'gemini-3.5-flash-lite',
-  'gemini-2.5-flash',
+  'gemini-3.8-flash',
 ];
 
 function extractProviderError(rawText: string, apiKey?: string): string {
@@ -77,17 +77,27 @@ export function liveProviderStatus(): {
   };
 }
 
+const PER_ATTEMPT_TIMEOUT_MS = 12_000;
+const MIN_REMAINING_BUDGET_MS = 3_000;
+
 async function callGeminiOnce(
   model: string,
   systemPrompt: string,
   userPrompt: string,
+  timeoutMs: number,
+  disableThinking: boolean,
 ): Promise<{ res: Response; latencyMs: number }> {
   const url = `${config.geminiApiBase}/models/${encodeURIComponent(model)}:generateContent`;
   const controller = new AbortController();
-  const timeout = setTimeout(
-    () => controller.abort(),
-    config.llmTimeoutSeconds * 1000,
-  );
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+
+  const generationConfig: Record<string, unknown> = {
+    temperature: config.llmTemperature,
+    maxOutputTokens: config.llmMaxOutputTokens,
+  };
+  if (disableThinking) {
+    generationConfig.thinkingConfig = { thinkingLevel: 'minimal' };
+  }
 
   const started = performance.now();
   try {
@@ -101,10 +111,7 @@ async function callGeminiOnce(
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemPrompt }] },
         contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-        generationConfig: {
-          temperature: config.llmTemperature,
-          maxOutputTokens: config.llmMaxOutputTokens,
-        },
+        generationConfig,
       }),
     });
     const latencyMs = Math.max(0, Math.round(performance.now() - started));
@@ -140,28 +147,101 @@ async function callGemini(
     new Set([config.geminiModel, ...GEMINI_FALLBACK_MODELS]),
   );
 
+  const totalBudgetMs = Math.max(8_000, config.llmTimeoutSeconds * 1000);
+  const deadline = Date.now() + totalBudgetMs;
+
   let chosenModel = candidates[0];
   let res: Response | null = null;
   let latencyMs = 0;
   let lastErrorBody = '';
+  let lastErrorStatus = 0;
+  let lastTimeoutErr: AppError | null = null;
 
-  for (const model of candidates) {
-    chosenModel = model;
-    const attempt = await callGeminiOnce(model, systemPrompt, userPrompt);
-    res = attempt.res;
-    latencyMs = attempt.latencyMs;
-
-    if (res.status !== 404) {
+  for (let i = 0; i < candidates.length; i++) {
+    const model = candidates[i];
+    const remainingMs = deadline - Date.now();
+    if (remainingMs < MIN_REMAINING_BUDGET_MS) {
       break;
     }
+
+    const isLast = i === candidates.length - 1;
+    const attemptTimeoutMs = isLast
+      ? remainingMs
+      : Math.min(PER_ATTEMPT_TIMEOUT_MS, remainingMs);
+
+    chosenModel = model;
     try {
-      lastErrorBody = await res.text();
-    } catch {
-      lastErrorBody = '';
+      let attempt = await callGeminiOnce(
+        model,
+        systemPrompt,
+        userPrompt,
+        attemptTimeoutMs,
+        true,
+      );
+
+      // If a model doesn't accept thinkingConfig, retry that same model once without it.
+      if (attempt.res.status === 400) {
+        const bodyText = await attempt.res.text().catch(() => '');
+        if (/thinking/i.test(bodyText)) {
+          const retryRemaining = deadline - Date.now();
+          if (retryRemaining >= MIN_REMAINING_BUDGET_MS) {
+            attempt = await callGeminiOnce(
+              model,
+              systemPrompt,
+              userPrompt,
+              Math.min(PER_ATTEMPT_TIMEOUT_MS, retryRemaining),
+              false,
+            );
+          } else {
+            lastErrorBody = bodyText;
+            lastErrorStatus = 400;
+            res = null;
+            break;
+          }
+        } else {
+          lastErrorBody = bodyText;
+          lastErrorStatus = 400;
+          res = attempt.res;
+          latencyMs = attempt.latencyMs;
+          break;
+        }
+      }
+
+      res = attempt.res;
+      latencyMs = attempt.latencyMs;
+      lastTimeoutErr = null;
+
+      // Retry next candidate only for model-not-found or transient overload.
+      if (res.status !== 404 && res.status !== 503) {
+        break;
+      }
+      lastErrorStatus = res.status;
+      lastErrorBody = await res.text().catch(() => '');
+    } catch (err) {
+      if (err instanceof AppError && err.status === 504) {
+        lastTimeoutErr = err;
+        lastErrorStatus = 504;
+        res = null;
+        continue;
+      }
+      throw err;
     }
   }
 
   if (!res) {
+    if (lastTimeoutErr) {
+      throw new AppError(
+        504,
+        'The AI provider timed out across available models. Please retry in a moment, or switch Answer mode to Seed demo mode (offline).',
+      );
+    }
+    if (lastErrorStatus === 400 && lastErrorBody) {
+      const detail = extractProviderError(lastErrorBody, config.geminiApiKey);
+      throw new AppError(
+        502,
+        `The AI provider returned an error for model "${chosenModel}" (HTTP 400)${detail ? ` (${detail})` : ''}.`,
+      );
+    }
     throw new AppError(502, 'Could not reach the AI provider. Please retry shortly.');
   }
 
@@ -173,7 +253,7 @@ async function callGemini(
   }
   if (!res.ok) {
     const rawBody =
-      res.status === 404 && lastErrorBody
+      lastErrorBody && res.status === lastErrorStatus
         ? lastErrorBody
         : await res.text().catch(() => '');
     const detail = extractProviderError(rawBody, config.geminiApiKey);

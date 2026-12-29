@@ -62,8 +62,8 @@ export const config = {
   geminiApiBase: (
     cleanEnv('GEMINI_API_BASE') || 'https://generativelanguage.googleapis.com/v1beta'
   ).replace(/\/+$/, ''),
-  llmTimeoutSeconds: envInt('LLM_TIMEOUT_SECONDS', 60),
-  llmMaxOutputTokens: envInt('LLM_MAX_OUTPUT_TOKENS', 1024),
+  llmTimeoutSeconds: envInt('LLM_TIMEOUT_SECONDS', 25),
+  llmMaxOutputTokens: envInt('LLM_MAX_OUTPUT_TOKENS', 1200),
   llmTemperature: envFloat('LLM_TEMPERATURE', 0.6),
 
   openaiCompatibleApiKey: cleanEnv('OPENAI_COMPATIBLE_API_KEY'),
