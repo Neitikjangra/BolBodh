@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { classifySubjectDetailed } from './ai/subjectDetector.ts';
+import { dbQuery, isDatabaseConfigured } from './db.ts';
 import { updateConceptOverride } from './learningDnaService.ts';
 
 export interface DiagnosticOption {
@@ -551,7 +552,55 @@ export function listAutopsyCases() {
   }));
 }
 
-export function startAutopsySession(params: {
+async function saveSession(session: AutopsySessionRecord): Promise<void> {
+  if (isDatabaseConfigured()) {
+    await dbQuery(
+      `INSERT INTO bb_autopsy_sessions
+        (id, user_id, case_id, subject, concept_id, concept_label, question, student_answer, stage, payload, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12)
+       ON CONFLICT (id)
+       DO UPDATE SET
+         stage = EXCLUDED.stage,
+         payload = EXCLUDED.payload,
+         updated_at = EXCLUDED.updated_at`,
+      [
+        session.id,
+        session.userId,
+        session.caseId,
+        session.subject,
+        session.conceptId,
+        session.conceptLabel,
+        session.question,
+        session.studentAnswer,
+        session.stage,
+        JSON.stringify(session),
+        session.createdAt,
+        session.updatedAt,
+      ],
+    );
+    return;
+  }
+  sessions.set(session.id, session);
+}
+
+async function loadSession(
+  sessionId: string,
+  userId: string,
+): Promise<AutopsySessionRecord | null> {
+  if (isDatabaseConfigured()) {
+    const res = await dbQuery(
+      `SELECT payload FROM bb_autopsy_sessions WHERE id = $1 AND user_id = $2`,
+      [sessionId, userId],
+    );
+    if (res.rowCount === 0) return null;
+    return res.rows[0].payload as AutopsySessionRecord;
+  }
+  const existing = sessions.get(sessionId);
+  if (!existing || existing.userId !== userId) return null;
+  return existing;
+}
+
+export async function startAutopsySession(params: {
   userId: string;
   caseId?: string | null;
   question?: string | null;
@@ -596,17 +645,17 @@ export function startAutopsySession(params: {
     createdAt: now,
     updatedAt: now,
   };
-  sessions.set(session.id, session);
+  await saveSession(session);
   return serializeSession(session);
 }
 
-export function submitDiagnosticChoice(params: {
+export async function submitDiagnosticChoice(params: {
   userId: string;
   sessionId: string;
   optionId: string;
 }) {
-  const session = sessions.get(params.sessionId);
-  if (!session || session.userId !== params.userId) {
+  const session = await loadSession(params.sessionId, params.userId);
+  if (!session) {
     throw new Error('Autopsy session not found.');
   }
   const targetCase = AUTOPSY_CASES.find((c) => c.id === session.caseId);
@@ -631,9 +680,11 @@ export function submitDiagnosticChoice(params: {
   session.retestOptions = targetCase.retestOptions.map((o) => ({ id: o.id, label: o.label }));
   session.updatedAt = new Date().toISOString();
 
-  // Log the detected misconception directly into Learning DNA!
+  await saveSession(session);
+
+  // Log the detected misconception directly into Learning DNA
   try {
-    updateConceptOverride(params.userId, {
+    await updateConceptOverride(params.userId, {
       conceptId: session.conceptId,
       status: 'misunderstood',
       mistake: opt.knowledgeGapTitle,
@@ -645,13 +696,13 @@ export function submitDiagnosticChoice(params: {
   return serializeSession(session);
 }
 
-export function submitRetestChoice(params: {
+export async function submitRetestChoice(params: {
   userId: string;
   sessionId: string;
   optionId: string;
 }) {
-  const session = sessions.get(params.sessionId);
-  if (!session || session.userId !== params.userId) {
+  const session = await loadSession(params.sessionId, params.userId);
+  if (!session) {
     throw new Error('Autopsy session not found.');
   }
   const targetCase = AUTOPSY_CASES.find((c) => c.id === session.caseId);
@@ -668,13 +719,13 @@ export function submitRetestChoice(params: {
   let dnaAction = 'Logged repeated mistake in Learning DNA for extra practice.';
   try {
     if (opt.isCorrect) {
-      updateConceptOverride(params.userId, {
+      await updateConceptOverride(params.userId, {
         conceptId: session.conceptId,
         status: 'mastered',
         confidence: 82,
       });
       if (session.gapResult) {
-        updateConceptOverride(params.userId, {
+        await updateConceptOverride(params.userId, {
           conceptId: session.gapResult.missing_prerequisite_id,
           status: 'learning',
           confidence: 68,
@@ -682,7 +733,7 @@ export function submitRetestChoice(params: {
       }
       dnaAction = `${session.conceptLabel} boosted to Mastered (82%) in Learning DNA.`;
     } else {
-      updateConceptOverride(params.userId, {
+      await updateConceptOverride(params.userId, {
         conceptId: session.conceptId,
         status: 'misunderstood',
         confidence: 30,
@@ -701,10 +752,22 @@ export function submitRetestChoice(params: {
     dna_action: dnaAction,
   };
 
+  await saveSession(session);
   return serializeSession(session);
 }
 
-export function listAutopsyHistory(userId: string) {
+export async function listAutopsyHistory(userId: string) {
+  if (isDatabaseConfigured()) {
+    const res = await dbQuery(
+      `SELECT payload
+         FROM bb_autopsy_sessions
+        WHERE user_id = $1
+        ORDER BY updated_at DESC
+        LIMIT 20`,
+      [userId],
+    );
+    return res.rows.map((row) => serializeSession(row.payload as AutopsySessionRecord));
+  }
   return Array.from(sessions.values())
     .filter((s) => s.userId === userId)
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))

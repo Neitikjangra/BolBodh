@@ -17,6 +17,7 @@ import { detectLanguageDetailed } from './ai/languageDetector.ts';
 import { classifySubjectDetailed } from './ai/subjectDetector.ts';
 import { buildPrompt } from './ai/promptBuilder.ts';
 import { validateAnswer } from './ai/outputValidator.ts';
+import { checkDatabaseHealth } from './db.ts';
 import {
   finetunedAvailable,
   liveProviderStatus,
@@ -109,30 +110,27 @@ export function createApiApp() {
   const api = express.Router();
 
   // GET /api/v1/health
-  api.get('/health', (_req, res) => {
-    const llmStatus = liveProviderStatus();
-    const missing = missingCredentials();
-    const dbConfigured = Boolean(config.supabaseDbUrl);
-    const overall = dbConfigured && llmStatus.configured ? 'ok' : 'degraded';
+  api.get(
+    '/health',
+    asyncHandler(async (_req, res) => {
+      const llmStatus = liveProviderStatus();
+      const missing = missingCredentials();
+      const dbStatus = await checkDatabaseHealth();
+      const overall = dbStatus.connected && llmStatus.configured ? 'ok' : 'degraded';
 
-    res.json({
-      status: overall,
-      version: config.appVersion,
-      environment: config.environment,
-      database: {
-        configured: dbConfigured,
-        connected: false,
-        detail: dbConfigured
-          ? 'Direct TCP to external PostgreSQL is unavailable in this runtime; using in-memory store.'
-          : 'Using in-memory store (data resets on restart).',
-      },
-      llm_provider: llmStatus,
-      seed_mode_allowed: config.allowSeedMode,
-      finetuned_available: finetunedAvailable(),
-      missing_credentials: missing,
-      timestamp: new Date().toISOString(),
-    });
-  });
+      res.json({
+        status: overall,
+        version: config.appVersion,
+        environment: config.environment,
+        database: dbStatus,
+        llm_provider: llmStatus,
+        seed_mode_allowed: config.allowSeedMode,
+        finetuned_available: finetunedAvailable(),
+        missing_credentials: missing,
+        timestamp: new Date().toISOString(),
+      });
+    }),
+  );
 
   // POST /api/v1/chat
   api.post(
@@ -163,7 +161,7 @@ export function createApiApp() {
       const subject =
         requestedSubject !== 'Other' ? requestedSubject : subjectResult.subject;
 
-      const { conversation, history } = getOrCreateConversation({
+      const { conversation, history } = await getOrCreateConversation({
         userId,
         conversationId,
         question,
@@ -191,19 +189,19 @@ export function createApiApp() {
 
       const validation = validateAnswer(routed.response.text);
 
-      const userMessage = addMessage({
+      const userMessage = await addMessage({
         conversationId: conversation.id,
         role: 'user',
         content: question,
         modelMode: 'n/a',
       });
-      const answerMessage = addMessage({
+      const answerMessage = await addMessage({
         conversationId: conversation.id,
         role: 'assistant',
         content: routed.response.text,
         modelMode: routed.mode,
       });
-      addModelLog({
+      await addModelLog({
         messageId: answerMessage.id,
         provider: routed.response.provider,
         modelName: routed.response.modelName,
@@ -264,14 +262,14 @@ export function createApiApp() {
       const subject = normaliseSubject(req.body?.subject);
       const level = normaliseLevel(req.body?.level);
 
-      const { conversation, precedingQuestion } = getOwnedAssistantMessage(
+      const { conversation, precedingQuestion } = await getOwnedAssistantMessage(
         messageId,
         userId,
       );
       const question = precedingQuestion?.content ?? 'the previous question';
       const language = detectLanguageDetailed(question).language;
 
-      const { history } = getOrCreateConversation({
+      const { history } = await getOrCreateConversation({
         userId,
         conversationId: conversation.id,
         question,
@@ -299,20 +297,20 @@ export function createApiApp() {
       });
 
       const validation = validateAnswer(routed.response.text);
-      const answerMessage = addMessage({
+      const answerMessage = await addMessage({
         conversationId: conversation.id,
         role: 'assistant',
         content: routed.response.text,
         modelMode: routed.mode,
       });
-      addModelLog({
+      await addModelLog({
         messageId: answerMessage.id,
         provider: routed.response.provider,
         modelName: routed.response.modelName,
         latencyMs: routed.response.latencyMs,
         estimatedCost: routed.response.estimatedCost,
       });
-      recordFollowupSignal(messageId);
+      await recordFollowupSignal(messageId);
 
       res.json({
         conversation_id: conversation.id,
@@ -337,7 +335,7 @@ export function createApiApp() {
   // POST /api/v1/feedback
   api.post(
     '/feedback',
-    asyncHandler((req, res) => {
+    asyncHandler(async (req, res) => {
       const userId = getUserId(req);
       const messageId =
         typeof req.body?.message_id === 'string' ? req.body.message_id.trim() : '';
@@ -352,7 +350,7 @@ export function createApiApp() {
           : null;
 
       res.json(
-        submitFeedback({ userId, messageId, rating, feedbackType }),
+        await submitFeedback({ userId, messageId, rating, feedbackType }),
       );
     }),
   );
@@ -360,46 +358,46 @@ export function createApiApp() {
   // GET /api/v1/history
   api.get(
     '/history',
-    asyncHandler((req, res) => {
+    asyncHandler(async (req, res) => {
       const userId = getUserId(req);
       const limit = Math.min(
         200,
         Math.max(1, Number.parseInt(String(req.query.limit ?? '50'), 10) || 50),
       );
-      res.json(listConversations(userId, limit));
+      res.json(await listConversations(userId, limit));
     }),
   );
 
   // GET /api/v1/history/:conversationId
   api.get(
     '/history/:conversationId',
-    asyncHandler((req, res) => {
+    asyncHandler(async (req, res) => {
       const userId = getUserId(req);
       const conversationId = String(req.params.conversationId ?? '');
       if (!isValidUuid(conversationId)) {
         throw new AppError(422, 'conversation_id must be a valid UUID.');
       }
-      res.json(getConversationDetail(conversationId, userId));
+      res.json(await getConversationDetail(conversationId, userId));
     }),
   );
 
   // DELETE /api/v1/history/:conversationId
   api.delete(
     '/history/:conversationId',
-    asyncHandler((req, res) => {
+    asyncHandler(async (req, res) => {
       const userId = getUserId(req);
       const conversationId = String(req.params.conversationId ?? '');
       if (!isValidUuid(conversationId)) {
         throw new AppError(422, 'conversation_id must be a valid UUID.');
       }
-      res.json(deleteConversation(conversationId, userId));
+      res.json(await deleteConversation(conversationId, userId));
     }),
   );
 
   // POST /api/v1/saved
   api.post(
     '/saved',
-    asyncHandler((req, res) => {
+    asyncHandler(async (req, res) => {
       const userId = getUserId(req);
       const messageId =
         typeof req.body?.message_id === 'string' ? req.body.message_id.trim() : '';
@@ -408,54 +406,58 @@ export function createApiApp() {
       }
       const note =
         typeof req.body?.note === 'string' ? req.body.note.slice(0, 1000) : null;
-      res.json(saveDoubt({ userId, messageId, note }));
+      res.json(await saveDoubt({ userId, messageId, note }));
     }),
   );
 
   // GET /api/v1/saved
   api.get(
     '/saved',
-    asyncHandler((req, res) => {
+    asyncHandler(async (req, res) => {
       const userId = getUserId(req);
       const limit = Math.min(
         500,
         Math.max(1, Number.parseInt(String(req.query.limit ?? '100'), 10) || 100),
       );
-      res.json(listSaved(userId, limit));
+      res.json(await listSaved(userId, limit));
     }),
   );
 
   // DELETE /api/v1/saved/:savedId
   api.delete(
     '/saved/:savedId',
-    asyncHandler((req, res) => {
+    asyncHandler(async (req, res) => {
       const userId = getUserId(req);
       const savedId = String(req.params.savedId ?? '');
       if (!isValidUuid(savedId)) {
         throw new AppError(422, 'saved_id must be a valid UUID.');
       }
-      res.json(deleteSaved(savedId, userId));
+      res.json(await deleteSaved(savedId, userId));
     }),
   );
 
   // GET /api/v1/metrics
-  api.get('/metrics', (_req, res) => {
-    res.json(computeMetrics());
-  });
+  api.get(
+    '/metrics',
+    asyncHandler(async (req, res) => {
+      const userId = getUserId(req);
+      res.json(await computeMetrics(userId));
+    }),
+  );
 
   // GET /api/v1/learning-dna
   api.get(
     '/learning-dna',
-    asyncHandler((req, res) => {
+    asyncHandler(async (req, res) => {
       const userId = getUserId(req);
-      res.json(buildLearningDna(userId));
+      res.json(await buildLearningDna(userId));
     }),
   );
 
   // POST /api/v1/learning-dna/concept
   api.post(
     '/learning-dna/concept',
-    asyncHandler((req, res) => {
+    asyncHandler(async (req, res) => {
       const userId = getUserId(req);
       const conceptId =
         typeof req.body?.concept_id === 'string' ? req.body.concept_id.trim() : '';
@@ -475,31 +477,31 @@ export function createApiApp() {
         typeof req.body?.mistake === 'string' ? req.body.mistake : undefined;
 
       try {
-        updateConceptOverride(userId, { conceptId, confidence, status, mistake });
+        await updateConceptOverride(userId, { conceptId, confidence, status, mistake });
       } catch (err) {
         throw new AppError(404, err instanceof Error ? err.message : 'Unknown concept.');
       }
-      res.json(buildLearningDna(userId));
+      res.json(await buildLearningDna(userId));
     }),
   );
 
   // POST /api/v1/learning-dna/seed-example
   api.post(
     '/learning-dna/seed-example',
-    asyncHandler((req, res) => {
+    asyncHandler(async (req, res) => {
       const userId = getUserId(req);
-      loadSampleLearningDna(userId);
-      res.json(buildLearningDna(userId));
+      await loadSampleLearningDna(userId);
+      res.json(await buildLearningDna(userId));
     }),
   );
 
   // DELETE /api/v1/learning-dna/reset
   api.delete(
     '/learning-dna/reset',
-    asyncHandler((req, res) => {
+    asyncHandler(async (req, res) => {
       const userId = getUserId(req);
-      resetLearningDna(userId);
-      res.json(buildLearningDna(userId));
+      await resetLearningDna(userId);
+      res.json(await buildLearningDna(userId));
     }),
   );
 
@@ -511,16 +513,16 @@ export function createApiApp() {
   // GET /api/v1/autopsy/history
   api.get(
     '/autopsy/history',
-    asyncHandler((req, res) => {
+    asyncHandler(async (req, res) => {
       const userId = getUserId(req);
-      res.json({ sessions: listAutopsyHistory(userId) });
+      res.json({ sessions: await listAutopsyHistory(userId) });
     }),
   );
 
   // POST /api/v1/autopsy/start
   api.post(
     '/autopsy/start',
-    asyncHandler((req, res) => {
+    asyncHandler(async (req, res) => {
       const userId = getUserId(req);
       const caseId =
         typeof req.body?.case_id === 'string' ? req.body.case_id.trim() : null;
@@ -531,7 +533,7 @@ export function createApiApp() {
           ? req.body.student_answer.slice(0, 600)
           : null;
       try {
-        res.json(startAutopsySession({ userId, caseId, question, studentAnswer }));
+        res.json(await startAutopsySession({ userId, caseId, question, studentAnswer }));
       } catch (err) {
         throw new AppError(422, err instanceof Error ? err.message : 'Invalid input.');
       }
@@ -541,7 +543,7 @@ export function createApiApp() {
   // POST /api/v1/autopsy/diagnose
   api.post(
     '/autopsy/diagnose',
-    asyncHandler((req, res) => {
+    asyncHandler(async (req, res) => {
       const userId = getUserId(req);
       const sessionId =
         typeof req.body?.session_id === 'string' ? req.body.session_id.trim() : '';
@@ -551,7 +553,7 @@ export function createApiApp() {
         throw new AppError(422, 'Valid session_id and option_id are required.');
       }
       try {
-        res.json(submitDiagnosticChoice({ userId, sessionId, optionId }));
+        res.json(await submitDiagnosticChoice({ userId, sessionId, optionId }));
       } catch (err) {
         throw new AppError(404, err instanceof Error ? err.message : 'Session not found.');
       }
@@ -561,7 +563,7 @@ export function createApiApp() {
   // POST /api/v1/autopsy/retest
   api.post(
     '/autopsy/retest',
-    asyncHandler((req, res) => {
+    asyncHandler(async (req, res) => {
       const userId = getUserId(req);
       const sessionId =
         typeof req.body?.session_id === 'string' ? req.body.session_id.trim() : '';
@@ -571,7 +573,7 @@ export function createApiApp() {
         throw new AppError(422, 'Valid session_id and option_id are required.');
       }
       try {
-        res.json(submitRetestChoice({ userId, sessionId, optionId }));
+        res.json(await submitRetestChoice({ userId, sessionId, optionId }));
       } catch (err) {
         throw new AppError(404, err instanceof Error ? err.message : 'Session not found.');
       }
